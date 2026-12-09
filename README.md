@@ -4,7 +4,6 @@
 
 **Predict traffic congestion and find bottlenecks in any city's road network, anywhere in the world.**
 
-[![CI](https://github.com/dahlia1384/smart-traffic-management/actions/workflows/ci.yml/badge.svg)](https://github.com/dahlia1384/smart-traffic-management/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![FastAPI](https://img.shields.io/badge/API-FastAPI-009688)
 ![OpenStreetMap](https://img.shields.io/badge/roads-OpenStreetMap-7ebc6f)
@@ -330,7 +329,6 @@ make lint       # ruff
 make figures    # regenerate every figure in this README from data/cities
 ```
 
-CI runs lint and tests on Python 3.11, 3.12 and 3.13.
 
 ## Acknowledgements
 

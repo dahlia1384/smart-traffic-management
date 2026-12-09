@@ -9,11 +9,13 @@
 // illustration of the simulated traffic, sped up, not individual tracked cars.
 
 const VEHICLE_TYPES = {
-  car: { label: "Car", length: 4.6, width: 1.9, color: "#e6ecf7" },
-  motorcycle: { label: "Motorcycle", length: 2.2, width: 0.9, color: "#f472b6" },
-  truck: { label: "Truck", length: 10, width: 2.5, color: "#fb923c" },
-  bus: { label: "Bus", length: 12, width: 2.6, color: "#facc15" },
+  car: { label: "Car", length: 4.6, width: 1.9, color: "#e6ecf7", light: "#1f2937" },
+  motorcycle: { label: "Motorcycle", length: 2.2, width: 0.9, color: "#f472b6", light: "#db2777" },
+  truck: { label: "Truck", length: 10, width: 2.5, color: "#fb923c", light: "#ea580c" },
+  bus: { label: "Bus", length: 12, width: 2.6, color: "#facc15", light: "#ca8a04" },
 };
+const isLight = () => document.documentElement.dataset.theme === "light";
+const vehicleColor = (t) => (isLight() ? t.light : t.color);
 // Fleet mix by road type: more trucks on highways, more buses on main streets.
 const FLEET_MIX = {
   highway: { car: 0.8, motorcycle: 0.03, truck: 0.15, bus: 0.02 },
@@ -229,7 +231,8 @@ class VehicleLayer {
     // Drawn larger than life so they read at city zoom levels.
     const grow = 3.2 / mpp;
     const laneShift = 3.3 / mpp;
-    ctx.strokeStyle = "rgba(6, 8, 12, .85)";
+    const light = isLight();
+    ctx.strokeStyle = light ? "rgba(255, 255, 255, .9)" : "rgba(6, 8, 12, .85)";
     ctx.lineWidth = 1.5;
     for (const v of this.vehicles) {
       this.advance(v, v.seg.speed * v.jitter * dt * TIME_SCALE);
@@ -244,14 +247,14 @@ class VehicleLayer {
       ctx.translate(p.x, p.y);
       ctx.rotate(heading);
       ctx.translate(0, lane);
-      ctx.fillStyle = t.color;
+      ctx.fillStyle = light ? t.light : t.color;
       ctx.beginPath();
       if (ctx.roundRect) ctx.roundRect(-len / 2, -wid / 2, len, wid, Math.min(wid / 2, 2));
       else ctx.rect(-len / 2, -wid / 2, len, wid);
       ctx.stroke();
       ctx.fill();
       if (len > 7) { // windscreen hint at close zoom
-        ctx.fillStyle = "rgba(10, 14, 22, .55)";
+        ctx.fillStyle = light ? "rgba(255, 255, 255, .6)" : "rgba(10, 14, 22, .55)";
         ctx.fillRect(len / 2 - Math.min(len * 0.3, 4), -wid / 2 + 0.6, Math.min(len * 0.12, 1.6), wid - 1.2);
       }
       ctx.restore();

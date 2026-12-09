@@ -73,6 +73,7 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 - **Moving vehicles**: a toggle animates cars, motorcycles, trucks and buses along the roads, placed by each road's traffic density and moving at its speed (8× real time), so jams look slow and crowded.
 - **Click any road** to see its speed, flow and last 24 hours. **Click a bottleneck** to fly the map to it.
 - Speeds are shown in **km/h or mph** depending on the country.
+- **Light and dark mode**: the button beside the city picker switches the panel, basemap, charts and vehicles. It starts from your system setting and remembers your choice.
 - **Shareable links**: the address keeps the city, view and time, e.g. `/#city=tokyo-japan&mode=forecast&t=2026-01-09T17:30:00`.
 
 > The basemap is Esri's dark gray canvas, which needs no API key. The project's own detail layer (streets, water, parks, rail) is drawn on top of it, and place labels sit above the traffic.

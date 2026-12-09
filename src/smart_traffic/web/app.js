@@ -1,12 +1,12 @@
 "use strict";
 
-const STOPS = [
-  [0.0, [34, 197, 94]],
-  [0.25, [163, 230, 53]],
-  [0.5, [250, 204, 21]],
-  [0.75, [249, 115, 22]],
-  [1.0, [220, 38, 38]],
-];
+// Congestion colour ramps. The light one is a step darker so it reads on a pale map.
+const RAMPS = {
+  dark: [[0.0, [34, 197, 94]], [0.25, [163, 230, 53]], [0.5, [250, 204, 21]], [0.75, [249, 115, 22]], [1.0, [220, 38, 38]]],
+  light: [[0.0, [22, 163, 74]], [0.25, [101, 163, 13]], [0.5, [202, 138, 4]], [0.75, [234, 88, 12]], [1.0, [220, 38, 38]]],
+};
+const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const state = {
@@ -59,7 +59,8 @@ async function api(path, opts) {
 const cityApi = (path) => api(`/api/cities/${state.city}${path}`);
 
 function colorFor(c) {
-  if (c == null) return "#4b5263";
+  const STOPS = RAMPS[theme()];
+  if (c == null) return theme() === "light" ? "#a3acbb" : "#4b5263";
   for (let i = 1; i < STOPS.length; i++) {
     const [t1, c1] = STOPS[i];
     const [t0, c0] = STOPS[i - 1];
@@ -84,14 +85,15 @@ const map = L.map("map", { zoomControl: false, preferCanvas: true, worldCopyJump
 L.control.zoom({ position: "topleft" }).addTo(map);
 map.createPane("labels").classList.add("leaflet-labels-pane");
 map.getPane("labels").style.zIndex = 450;
-// Esri's dark gray canvas: keyless, with a separate label layer drawn above the traffic.
+// Esri's gray canvas (dark or light): keyless, with a separate label layer drawn above the traffic.
 const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas";
-L.tileLayer(`${ESRI}/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+const basemapUrl = (part) => `${ESRI}/World_${theme() === "light" ? "Light" : "Dark"}_Gray_${part}/MapServer/tile/{z}/{y}/{x}`;
+const baseTiles = L.tileLayer(basemapUrl("Base"), {
   attribution: 'Basemap &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   maxZoom: 20,
   maxNativeZoom: 16,
 }).addTo(map);
-L.tileLayer(`${ESRI}/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+const labelTiles = L.tileLayer(basemapUrl("Reference"), {
   pane: "labels",
   maxZoom: 20,
   maxNativeZoom: 16,
@@ -101,14 +103,25 @@ map.setView([20, 10], 2);
 // Map detail (streets, water, parks, rail) sits above the basemap and below traffic.
 map.createPane("context").style.zIndex = 350;
 const contextRenderer = L.canvas({ pane: "context", padding: 0.5 });
-const CONTEXT_STYLE = {
-  green: { stroke: false, fill: true, fillColor: "#12241a", fillOpacity: 1 },
-  water: { stroke: false, fill: true, fillColor: "#0d2033", fillOpacity: 1 },
-  waterway: { color: "#173350", weight: 3, opacity: 1 },
-  coastline: { color: "#22476b", weight: 1.5, opacity: 1 },
-  rail: { color: "#3b4254", weight: 1.2, opacity: 1, dashArray: "4 4" },
-  street: { color: "#252c3a", weight: 1.1, opacity: 1 },
+const CONTEXT_STYLES = {
+  dark: {
+    green: { stroke: false, fill: true, fillColor: "#12241a", fillOpacity: 1 },
+    water: { stroke: false, fill: true, fillColor: "#0d2033", fillOpacity: 1 },
+    waterway: { color: "#173350", weight: 3, opacity: 1 },
+    coastline: { color: "#22476b", weight: 1.5, opacity: 1 },
+    rail: { color: "#3b4254", weight: 1.2, opacity: 1, dashArray: "4 4" },
+    street: { color: "#252c3a", weight: 1.1, opacity: 1 },
+  },
+  light: {
+    green: { stroke: false, fill: true, fillColor: "#dcebdd", fillOpacity: 1 },
+    water: { stroke: false, fill: true, fillColor: "#cfe0f1", fillOpacity: 1 },
+    waterway: { color: "#b3cce6", weight: 3, opacity: 1 },
+    coastline: { color: "#9dbbd9", weight: 1.5, opacity: 1 },
+    rail: { color: "#b4bac6", weight: 1.2, opacity: 1, dashArray: "4 4" },
+    street: { color: "#dfe3ea", weight: 1.1, opacity: 1 },
+  },
 };
+const contextStyle = (f) => ({ ...CONTEXT_STYLES[theme()][f.properties.kind], interactive: false });
 
 async function loadContext() {
   if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
@@ -118,7 +131,7 @@ async function loadContext() {
   state.contextLayer = L.geoJSON(geo, {
     renderer: contextRenderer,
     interactive: false,
-    style: (f) => ({ ...CONTEXT_STYLE[f.properties.kind], interactive: false }),
+    style: contextStyle,
   }).addTo(map);
 }
 
@@ -143,7 +156,7 @@ function roadStyle(f) {
     return { color: colorFor(v), weight: roadWeight(f.properties) + 2.5, opacity: 1, lineCap: "round", lineJoin: "round" };
   }
   if (f.properties.edge_id === state.selected) {
-    return { color: "#ffffff", weight: roadWeight(f.properties) + 3, opacity: 1, lineCap: "round", lineJoin: "round" };
+    return { color: theme() === "light" ? "#111827" : "#ffffff", weight: roadWeight(f.properties) + 3, opacity: 1, lineCap: "round", lineJoin: "round" };
   }
   return {
     color: colorFor(v),
@@ -164,7 +177,7 @@ function renderVehicleLegend() {
   const counts = vehicles.counts();
   $("vehicle-speed").textContent = `· ${TIME_SCALE}× speed`;
   $("vehicle-types").innerHTML = Object.entries(VEHICLE_TYPES).map(([k, t]) =>
-    `<div><i style="background:${t.color};width:${Math.round(6 + t.length * 1.4)}px"></i>${t.label}<b>${counts[k].toLocaleString()}</b></div>`).join("");
+    `<div><i style="background:${vehicleColor(t)};width:${Math.round(6 + t.length * 1.4)}px"></i>${t.label}<b>${counts[k].toLocaleString()}</b></div>`).join("");
   const n = vehicles.vehicles.length;
   $("vehicle-note").textContent = !n ? "No traffic in view at this time."
     : vehicles.perIcon > 1.5 ? `Each icon ≈ ${Math.round(vehicles.perIcon)} vehicles` : "Each icon is one vehicle";
@@ -241,8 +254,9 @@ function drawChart(canvas, points, marker = -1) {
   const y = (v) => top + (1 - v / max) * (h - top - bottom);
 
   ctx.font = "10px Inter, system-ui, sans-serif";
-  ctx.fillStyle = "#5b6377";
-  ctx.strokeStyle = "#222838";
+  const accent = css("--accent");
+  ctx.fillStyle = css("--faint");
+  ctx.strokeStyle = css("--line");
   ctx.lineWidth = 1;
   for (let g = 0; g <= max + 1e-9; g += max / 2) {
     ctx.beginPath(); ctx.moveTo(left, y(g)); ctx.lineTo(w - right, y(g)); ctx.stroke();
@@ -260,17 +274,17 @@ function drawChart(canvas, points, marker = -1) {
   const area = new Path2D(line);
   area.lineTo(x(values.length - 1), y(0)); area.lineTo(x(0), y(0)); area.closePath();
   const fill = ctx.createLinearGradient(0, top, 0, h - bottom);
-  fill.addColorStop(0, "rgba(79,140,255,.35)"); fill.addColorStop(1, "rgba(79,140,255,0)");
+  fill.addColorStop(0, `${accent}59`); fill.addColorStop(1, `${accent}00`);
   ctx.fillStyle = fill; ctx.fill(area);
-  ctx.strokeStyle = "#4f8cff"; ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.stroke(line);
+  ctx.strokeStyle = accent; ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.stroke(line);
 
   if (marker >= 0) {
-    ctx.strokeStyle = "rgba(233,236,242,.5)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = css("--muted"); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
     ctx.beginPath(); ctx.moveTo(x(marker), top); ctx.lineTo(x(marker), h - bottom); ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = colorFor(values[marker]);
     ctx.beginPath(); ctx.arc(x(marker), y(values[marker]), 4, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#151922"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = css("--card"); ctx.lineWidth = 2; ctx.stroke();
   }
 }
 
@@ -435,7 +449,7 @@ function cityRow(c) {
   const level = c.rush_hour_congestion ?? c.latest_mean_congestion;
   const li = document.createElement("li");
   li.innerHTML = `
-    <span class="swatch" style="background:${isReady ? colorFor(level * 2) : "#4b5263"}"></span>
+    <span class="swatch" style="background:${isReady ? colorFor(level * 2) : colorFor(null)}"></span>
     <div class="body">
       <div class="row"><span class="name">${esc(c.name)}</span><span class="score">${isReady ? pct(level) : esc(c.state)}</span></div>
       <div class="sub">${c.edges ? `${c.edges.toLocaleString()} segments` : ""}${c.timezone ? ` · ${esc(c.timezone)}` : ""}</div>
@@ -445,6 +459,7 @@ function cityRow(c) {
 }
 
 function renderWorld(cities) {
+  lastCities = cities;
   const tree = $("city-list");
   const open = new Set([...tree.querySelectorAll("details[open]")].map((d) => d.dataset.key));
   const first = !tree.children.length;
@@ -501,6 +516,7 @@ function showWorld() {
   stopPlaying();
   $("city-select").value = "";
   setVehicles(false, false);
+  $("vehicles-btn").hidden = true;
   if (state.layer) { map.removeLayer(state.layer); state.layer = null; }
   if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
   $("city-view").hidden = true;
@@ -521,6 +537,7 @@ async function openCity(slug) {
   state.corridor = null;
   state.corridorEdges = null;
   vehicles.clear();
+  $("vehicles-btn").hidden = false;
   $("city-select").value = slug;
   $("world-btn").classList.remove("active");
   map.removeLayer(state.worldLayer);
@@ -688,6 +705,31 @@ let resizeTimer;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => state.city && !$("city-view").hidden && loadLayer(), 200);
+});
+
+// --------------------------------------------------------------- theme
+let lastCities = [];
+function setTheme(next) {
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch { /* private mode */ }
+  baseTiles.setUrl(basemapUrl("Base"));
+  labelTiles.setUrl(basemapUrl("Reference"));
+  if (state.contextLayer) state.contextLayer.setStyle(contextStyle);
+  if (state.layer) state.layer.setStyle(roadStyle);
+  renderWorld(lastCities);
+  if (!$("city-view").hidden && state.timestamps.length) {
+    drawChart($("citywide"), state.citywide, state.citywide.findIndex((p) => p.timestamp === state.timestamps[state.idx]));
+    if (state.selected) selectEdge(state.selected);
+    renderCorridors();
+    loadBottlenecks();
+  }
+  if (state.showVehicles) renderVehicleLegend();
+}
+$("theme-btn").addEventListener("click", () => setTheme(theme() === "light" ? "dark" : "light"));
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", (e) => {
+  let saved = null;
+  try { saved = localStorage.getItem("theme"); } catch { /* ignore */ }
+  if (!saved) setTheme(e.matches ? "light" : "dark");
 });
 
 // ---------------------------------------------------------------- init

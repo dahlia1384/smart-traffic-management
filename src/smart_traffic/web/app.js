@@ -16,6 +16,7 @@ const state = {
   idx: 0,
   mode: "observed",
   layer: null,
+  contextLayer: null,
   worldLayer: L.layerGroup(),
   selected: null,
   playing: null,
@@ -79,6 +80,30 @@ L.tileLayer(`${CARTO}/dark_nolabels/{z}/{x}/{y}{r}.png`, {
 }).addTo(map);
 L.tileLayer(`${CARTO}/dark_only_labels/{z}/{x}/{y}{r}.png`, { pane: "labels", maxZoom: 20 }).addTo(map);
 map.setView([20, 10], 2);
+
+// Map detail (streets, water, parks, rail) sits above the basemap and below traffic.
+map.createPane("context").style.zIndex = 350;
+const contextRenderer = L.canvas({ pane: "context", padding: 0.5 });
+const CONTEXT_STYLE = {
+  green: { stroke: false, fill: true, fillColor: "#12241a", fillOpacity: 1 },
+  water: { stroke: false, fill: true, fillColor: "#0d2033", fillOpacity: 1 },
+  waterway: { color: "#173350", weight: 3, opacity: 1 },
+  coastline: { color: "#22476b", weight: 1.5, opacity: 1 },
+  rail: { color: "#3b4254", weight: 1.2, opacity: 1, dashArray: "4 4" },
+  street: { color: "#252c3a", weight: 1.1, opacity: 1 },
+};
+
+async function loadContext() {
+  if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
+  const slug = state.city;
+  const geo = await cityApi("/context");
+  if (slug !== state.city || !geo.features.length) return;
+  state.contextLayer = L.geoJSON(geo, {
+    renderer: contextRenderer,
+    interactive: false,
+    style: (f) => ({ ...CONTEXT_STYLE[f.properties.kind], interactive: false }),
+  }).addTo(map);
+}
 
 const valueOf = (p) => (state.mode === "observed" ? p.congestion : p.predicted_congestion);
 
@@ -262,6 +287,7 @@ function renderWorld(cities) {
 function showWorld() {
   stopPlaying();
   if (state.layer) { map.removeLayer(state.layer); state.layer = null; }
+  if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
   $("city-view").hidden = true;
   $("world-view").hidden = false;
   $("mode-badge").hidden = true;
@@ -324,9 +350,10 @@ async function openCity(slug) {
   state.idx = start;
   setMode(linkedMode === "forecast" && summary.model ? "predicted" : "observed", false);
   $("slider").value = start;
+  const detail = loadContext();
   await loadCitywide();
   await loadLayer(true);
-  await loadBottlenecks();
+  await Promise.all([loadBottlenecks(), detail]);
   syncHash();
 }
 

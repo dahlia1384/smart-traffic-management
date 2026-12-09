@@ -20,9 +20,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
-from matplotlib.collections import LineCollection  # noqa: E402
+from matplotlib.collections import LineCollection, PolyCollection  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
+from smart_traffic.network.context import load_context  # noqa: E402
 from smart_traffic.prediction.features import FEATURE_COLUMNS, build_features  # noqa: E402
 from smart_traffic.regional import DAY_NAMES  # noqa: E402
 from smart_traffic.service import TrafficService  # noqa: E402
@@ -67,6 +68,7 @@ def load_cities(data_dir: Path) -> dict[str, TrafficService]:
     for d in sorted((data_dir / "cities").iterdir()):
         if (d / "meta.json").exists():
             cities[d.name] = TrafficService.load(d)
+            cities[d.name].context = load_context(d)
     return cities
 
 
@@ -83,6 +85,34 @@ def evening_peak(s: TrafficService) -> pd.Timestamp:
     return s.timestamps[-1]
 
 
+# Detail layer colours: the same as the dashboard.
+CONTEXT_STYLE = {
+    "green": {"facecolor": "#12241a"},
+    "water": {"facecolor": "#0d2033"},
+    "waterway": {"color": "#173350", "lw": 1.6},
+    "coastline": {"color": "#22476b", "lw": 0.9},
+    "rail": {"color": "#3b4254", "lw": 0.5, "ls": (0, (3, 3))},
+    "street": {"color": "#252c3a", "lw": 0.45},
+}
+
+
+def draw_context(ax, s: TrafficService, scale: float = 1.0) -> None:
+    """Minor streets, water, parks and rail under the traffic layer."""
+    ctx = getattr(s, "context", None)
+    if not ctx:
+        return
+    for f in ctx["features"]:
+        kind, geom = f["properties"]["kind"], f["geometry"]
+        style = CONTEXT_STYLE[kind]
+        if geom["type"] == "MultiPolygon":
+            rings = [poly[0] for poly in geom["coordinates"]]
+            ax.add_collection(PolyCollection(rings, facecolors=style["facecolor"], edgecolors="none", zorder=0))
+        else:
+            ax.add_collection(LineCollection(geom["coordinates"], colors=style["color"],
+                                             linewidths=style["lw"] * scale, linestyles=style.get("ls", "solid"),
+                                             zorder=1))
+
+
 def draw_network(ax, s: TrafficService, values: pd.Series, lw_scale: float = 1.0) -> None:
     segs, colors, widths = [], [], []
     table = s.network.edge_table()
@@ -93,7 +123,8 @@ def draw_network(ax, s: TrafficService, values: pd.Series, lw_scale: float = 1.0
         segs.append(d["geometry"])
         colors.append(CONGESTION(float(v)))
         widths.append((0.35 + 0.25 * table.at[d["edge_id"], "lanes"]) * lw_scale)
-    ax.add_collection(LineCollection(segs, colors=colors, linewidths=widths, capstyle="round"))
+    draw_context(ax, s, scale=0.8 if lw_scale < 1 else 1.0)
+    ax.add_collection(LineCollection(segs, colors=colors, linewidths=widths, capstyle="round", zorder=2))
     lon0, lat0, lon1, lat1 = s.network.bounds()
     ax.set_xlim(lon0, lon1)
     ax.set_ylim(lat0, lat1)
@@ -257,8 +288,9 @@ def fig_bottlenecks(s: TrafficService, out: Path, top: int = 10) -> pd.DataFrame
     fig, (ax, side) = plt.subplots(1, 2, figsize=(13, 7.5), facecolor=DARK_BG,
                                    gridspec_kw={"width_ratios": [1.35, 1]})
     ax.set_facecolor(DARK_BG)
+    draw_context(ax, s, scale=1.4)
     segs = [d["geometry"] for _, _, d in s.network.graph.edges(data=True)]
-    ax.add_collection(LineCollection(segs, colors="#2a3040", linewidths=0.7))
+    ax.add_collection(LineCollection(segs, colors="#3a4256", linewidths=1.1, zorder=2))
     geo = {d["edge_id"]: d["geometry"] for _, _, d in s.network.graph.edges(data=True)}
     for edge_id, r in b.iterrows():
         color = CONGESTION(min(1.0, r["peak_congestion"] * 1.4))

@@ -54,7 +54,7 @@ class CityRequest:
 class CityJob:
     slug: str
     query: str
-    state: str = "queued"  # queued, geocoding, downloading, simulating, training, saving, ready, failed
+    state: str = "queued"  # queued, geocoding, downloading, simulating, training, detail, saving, ready, failed
     message: str = "Waiting to start"
     progress: float = 0.0
     error: str | None = None
@@ -67,6 +67,7 @@ class CityJob:
 
 def build_city(req: CityRequest, progress: Progress) -> TrafficService:
     """Geocode -> download roads -> simulate traffic -> train. Returns an unsaved service."""
+    from .network.context import fetch_context
     from .network.overpass import fetch_roads, geocode, network_from_overpass
 
     progress("geocoding", f"Looking up {req.query}", 0.05)
@@ -109,6 +110,11 @@ def build_city(req: CityRequest, progress: Progress) -> TrafficService:
 
     progress("training", "Training the congestion forecaster", 0.7)
     service.retrain()
+    progress("detail", "Downloading map detail (streets, water, parks, rail)", 0.85)
+    try:
+        service.context = fetch_context(place["lat"], place["lon"], req.radius_m * 1.15)
+    except Exception as exc:  # noqa: BLE001 - detail is optional; the city still works without it
+        log.warning("Map detail for %s failed: %s", meta["slug"], exc)
     return service
 
 
@@ -124,6 +130,7 @@ class CityRegistry:
         self.max_loaded = max_loaded
         self.builder = builder
         self._loaded: OrderedDict[str, TrafficService] = OrderedDict()
+        self._context: dict[str, dict[str, Any] | None] = {}
         self._jobs: dict[str, CityJob] = {}
         self._futures: dict[str, Future] = {}
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="city-builder")
@@ -156,6 +163,7 @@ class CityRegistry:
                     "latest_mean_congestion": meta.get("latest_mean_congestion"),
                     "rush_hour_congestion": meta.get("rush_hour_congestion"),
                     "model_mae": meta.get("model_mae"),
+                    "has_detail": (meta_file.parent / "context.json.gz").exists(),
                     "state": "ready",
                 }
             )
@@ -183,9 +191,42 @@ class CityRegistry:
                 log.info("Evicted %s from memory", evicted)
         return service
 
+    def context(self, slug: str) -> dict[str, Any] | None:
+        """The city's map detail layer (streets, water, parks, rail), if downloaded."""
+        from .network.context import load_context
+
+        with self._lock:
+            if slug in self._context:
+                return self._context[slug]
+        ctx = load_context(self.path(slug))
+        with self._lock:
+            self._context[slug] = ctx
+            while len(self._context) > 8:
+                self._context.pop(next(iter(self._context)))
+        return ctx
+
+    def add_context(self, slug: str, radius_m: float | None = None) -> dict[str, Any]:
+        """Download (or re-download) the map detail layer for an existing city."""
+        from .network.context import fetch_context, save_context
+
+        meta = json.loads((self.path(slug) / META_FILE).read_text())
+        lat, lon = meta["center"]
+        radius = radius_m or meta.get("radius_m") or 2500
+        ctx = fetch_context(lat, lon, radius * 1.15)
+        save_context(ctx, self.path(slug))
+        with self._lock:
+            self._context[slug] = ctx
+        return ctx
+
     def put(self, slug: str, service: TrafficService) -> None:
+        from .network.context import save_context
+
         service.meta["slug"] = slug
         service.save(self.path(slug))
+        if getattr(service, "context", None):
+            save_context(service.context, self.path(slug))
+            with self._lock:
+                self._context[slug] = service.context
         with self._lock:
             self._loaded[slug] = service
             self._loaded.move_to_end(slug)
@@ -198,6 +239,7 @@ class CityRegistry:
             if job and job.state not in ("ready", "failed"):
                 raise RuntimeError(f"{slug} is still being built")
             self._loaded.pop(slug, None)
+            self._context.pop(slug, None)
             self._jobs.pop(slug, None)
         if self.path(slug).exists():
             shutil.rmtree(self.path(slug))

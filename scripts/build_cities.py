@@ -1,4 +1,4 @@
-"""Build every city shown in the README (skips cities that already exist).
+"""Build every city shown in the README, and add map detail to any city missing it.
 
     python scripts/build_cities.py                 # all cities
     python scripts/build_cities.py --only canada   # one group
@@ -43,6 +43,21 @@ CITIES: dict[str, list[tuple[str, int, str, str | None]]] = {
         ("Quebec City, Quebec, Canada", 2500, "drive", None),
         ("Victoria, British Columbia, Canada", 2000, "drive", None),
     ],
+    "gta": [
+        ("Mississauga, Ontario, Canada", 3000, "drive", None),
+        ("Brampton, Ontario, Canada", 3000, "drive", None),
+        ("Markham, Ontario, Canada", 3000, "drive", None),
+        ("Vaughan, Ontario, Canada", 3000, "drive", None),
+        ("Richmond Hill, Ontario, Canada", 3000, "drive", None),
+        ("Oakville, Ontario, Canada", 3000, "drive", None),
+        ("Burlington, Ontario, Canada", 3000, "drive", None),
+        ("Oshawa, Ontario, Canada", 3000, "drive", None),
+        ("Whitby, Ontario, Canada", 3000, "drive", None),
+        ("Ajax, Ontario, Canada", 3000, "drive", None),
+        ("Pickering, Ontario, Canada", 3000, "drive", None),
+        ("Milton, Ontario, Canada", 3000, "drive", None),
+        ("Newmarket, Ontario, Canada", 3000, "drive", None),
+    ],
     "usa": [
         ("Atlanta, Georgia, USA", 3000, "drive", None),
         ("Boston, Massachusetts, USA", 2500, "drive", None),
@@ -71,7 +86,15 @@ def main() -> None:
     for query, radius, level, slug in todo:
         target = slug or slugify(query)
         if registry.exists(target):
-            print(f"✓ {target} (exists)")
+            if not (registry.path(target) / "context.json.gz").exists():
+                try:
+                    registry.add_context(target)
+                    print(f"✓ {target}: added map detail", flush=True)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"✗ {target} map detail: {exc}", flush=True)
+                time.sleep(args.pause)
+            else:
+                print(f"✓ {target} (exists)")
             continue
         for attempt in (1, 2):
             req = CityRequest(query, radius_m=radius, road_level=level, slug=target)

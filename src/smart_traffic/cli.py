@@ -75,6 +75,16 @@ def cmd_city_remove(args: argparse.Namespace) -> None:
     print(f"Removed {args.slug}")
 
 
+def cmd_city_detail(args: argparse.Namespace) -> None:
+    registry = _registry(args)
+    slugs = [c["slug"] for c in registry.list() if c["state"] == "ready" and c["slug"] != "demo"] \
+        if args.all else args.slugs
+    for slug in slugs:
+        ctx = registry.add_context(slug)
+        counts = ", ".join(f"{len(f['geometry']['coordinates'])} {f['properties']['kind']}" for f in ctx["features"])
+        print(f"{slug}: {counts}")
+
+
 def cmd_train(args: argparse.Namespace) -> None:
     registry = _registry(args)
     service = registry.get(args.city)
@@ -141,6 +151,10 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(func=cmd_city_add)
     p = city.add_parser("list", help="list cities")
     p.set_defaults(func=cmd_city_list)
+    p = city.add_parser("detail", help="download map detail (streets, water, parks, rail) for cities")
+    p.add_argument("slugs", nargs="*")
+    p.add_argument("--all", action="store_true", help="every city")
+    p.set_defaults(func=cmd_city_detail)
     p = city.add_parser("remove", help="delete a city's data")
     p.add_argument("slug")
     p.set_defaults(func=cmd_city_remove)

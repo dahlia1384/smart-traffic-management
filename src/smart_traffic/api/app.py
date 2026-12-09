@@ -10,6 +10,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -46,6 +47,7 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.registry = registry
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"]
     )
@@ -109,6 +111,14 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
     @r.get("/summary", tags=["traffic"])
     def summary(s: TrafficService = Depends(city)) -> dict[str, Any]:
         return s.summary()
+
+    @r.get("/context", tags=["network"])
+    def context(request: Request, slug: str, s: TrafficService = Depends(city)) -> dict[str, Any]:
+        """Map detail layer: minor streets, water, green space and railways (GeoJSON).
+
+        One feature per ``kind``; empty if the city was built without it.
+        """
+        return reg(request).context(slug) or {"type": "FeatureCollection", "features": []}
 
     @r.get("/timestamps", tags=["traffic"])
     def timestamps(s: TrafficService = Depends(city)) -> list[str]:

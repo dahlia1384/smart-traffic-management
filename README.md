@@ -13,7 +13,7 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 
 <img src="docs/figures/cities_grid.png" alt="Evening rush-hour congestion on the road networks of twelve cities" width="100%">
 
-<sub>Evening rush hour (17:30 local time on a workday) in twelve of the 30 cities built with this project. Each map shows the city's real OpenStreetMap road network, colored by the simulated congestion index.</sub>
+<sub>Evening rush hour (17:30 local time on a workday) in twelve of the 43 cities built with this project. Each map shows the city's real OpenStreetMap road network, colored by the simulated congestion index.</sub>
 
 </div>
 
@@ -28,7 +28,7 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 - [Built for every country](#built-for-every-country)
 - [Forecasting congestion](#forecasting-congestion)
 - [Finding bottlenecks](#finding-bottlenecks)
-- [Results across 30 cities](#results-across-30-cities)
+- [Results across 43 cities](#results-across-43-cities)
 - [Cities included](#cities-included) · [Limitations](#limitations)
 - [API](#api) · [Command line](#command-line) · [Configuration](#configuration)
 - [Project layout](#project-layout) · [Development](#development)
@@ -39,8 +39,9 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 2. **Produces traffic measurements** every 5 minutes on every road segment. These come either from a **SUMO** microsimulation or from a built-in traffic model with rush hours, incidents and queues that spill back onto the roads feeding a jam.
 3. **Forecasts congestion 15 minutes ahead** with a gradient-boosted model that uses each road's recent history and its neighbours' state.
 4. **Ranks bottlenecks**: roads that stay congested at rush hour, with traffic queued on the roads feeding them while the roads leaving them flow freely.
-5. **Serves it all** through a FastAPI backend and an interactive map dashboard.
-6. **Works anywhere.** Weekend days, time zone, driving side and speed units are set from each city's country.
+5. **Draws a detailed map**: minor streets, rivers, lakes, coastlines, parks, woods and railways from OpenStreetMap sit under the traffic colors, so each city is recognisable at a glance.
+6. **Serves it all** through a FastAPI backend and an interactive map dashboard.
+7. **Works anywhere.** Weekend days, time zone, driving side and speed units are set from each city's country.
 
 ## The dashboard
 
@@ -55,17 +56,24 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 <td><sub><b>Forecast mode</b> shows the predicted congestion 15 minutes ahead.</sub></td>
 <td><sub><b>Riyadh</b> uses a Fri–Sat weekend, so Thursday evening is its last rush hour of the week.</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/figures/dashboard_mississauga.png" alt="Mississauga, in the Greater Toronto Area"></td>
+</tr>
+<tr>
+<td colspan="2"><sub><b>Mississauga</b>, one of 13 Greater Toronto Area cities. Hurontario Street ranks as its top bottleneck.</sub></td>
+</tr>
 </table>
 
 - **City switcher** and a **world view** of every city built.
 - **Add any city** from the browser. It builds in the background, and a progress bar shows each step.
 - **Time slider** with play/pause (press the space bar), stepping through the week in the city's **local time**.
 - **Observed / Forecast** toggle.
+- **Map detail layer**: water, parks, rail and every minor street are drawn under the traffic in muted tones.
 - **Click any road** to see its speed, flow and last 24 hours. **Click a bottleneck** to fly the map to it.
 - Speeds are shown in **km/h or mph** depending on the country.
 - **Shareable links**: the address keeps the city, view and time, e.g. `/#city=tokyo-japan&mode=forecast&t=2026-01-09T17:30:00`.
 
-> The screenshots were taken offline, so the street-map tiles are missing. In a browser, the roads are drawn over a dark street map with labels.
+> The screenshots were taken offline, so the street-map tiles and place labels are missing; everything you see is the project's own map detail layer. In a browser, a dark labelled street map sits underneath as well.
 
 ## Quick start
 
@@ -175,28 +183,31 @@ The list keeps only the worst segment of each road, so one long avenue doesn't f
 
 <img src="docs/figures/bottlenecks.png" alt="Top ten bottlenecks in Manhattan" width="100%">
 
-## Results across 30 cities
+## Results across 43 cities
 
 <img src="docs/figures/accuracy_by_city.png" alt="Forecast error by city, model vs persistence" width="100%">
 
 | | Model | Persistence | Improvement |
 |---|---|---|---|
-| **MAE, all hours** (mean of 30 cities) | **0.0183** | 0.0271 | **−32%** |
-| **MAE, workday rush hours** | **0.0375** | 0.0625 | **−40%** |
-| **R²** | 0.935 | | |
+| **MAE, all hours** (mean of 43 cities) | **0.0184** | 0.0272 | **−32%** |
+| **MAE, workday rush hours** | **0.0375** | 0.0629 | **−40%** |
+| **R²** | 0.937 | | |
 
-30 cities · 64,750 road segments · 7 simulated days each, 5-minute steps.
+43 cities · 80,330 road segments · 7 simulated days each, 5-minute steps.
 
 <details>
 <summary><b>Per-city results</b> (click to expand)</summary>
 
 | City | Country | Segments | MAE | Persistence MAE | Improvement | Rush-hour MAE | Rush-hour persistence | R² |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
+| Ajax | Canada | 1,134 | 0.0164 | 0.0234 | **−30%** | 0.0318 | 0.0510 | 0.930 |
 | Atlanta | United States | 2,645 | 0.0153 | 0.0212 | **−28%** | 0.0289 | 0.0442 | 0.897 |
 | Baku | Azerbaijan | 1,581 | 0.0195 | 0.0304 | **−36%** | 0.0404 | 0.0726 | 0.953 |
 | Beijing | China | 1,765 | 0.0178 | 0.0264 | **−32%** | 0.0358 | 0.0600 | 0.941 |
 | Berlin | Germany | 3,335 | 0.0190 | 0.0281 | **−32%** | 0.0399 | 0.0661 | 0.936 |
 | Boston | United States | 2,179 | 0.0175 | 0.0258 | **−32%** | 0.0351 | 0.0590 | 0.936 |
+| Brampton | Canada | 1,195 | 0.0168 | 0.0240 | **−30%** | 0.0335 | 0.0532 | 0.919 |
+| Burlington | Canada | 885 | 0.0194 | 0.0295 | **−34%** | 0.0404 | 0.0701 | 0.944 |
 | Calgary | Canada | 1,699 | 0.0196 | 0.0289 | **−32%** | 0.0413 | 0.0680 | 0.939 |
 | Doha | Qatar | 2,035 | 0.0191 | 0.0293 | **−35%** | 0.0396 | 0.0696 | 0.947 |
 | Dubai | United Arab Emirates | 1,586 | 0.0169 | 0.0241 | **−30%** | 0.0337 | 0.0536 | 0.925 |
@@ -209,10 +220,18 @@ The list keeps only the worst segment of each road, so one long avenue doesn't f
 | London (Ontario) | Canada | 1,183 | 0.0195 | 0.0301 | **−35%** | 0.0408 | 0.0720 | 0.947 |
 | Los Angeles | United States | 6,202 | 0.0167 | 0.0238 | **−30%** | 0.0331 | 0.0524 | 0.919 |
 | Manhattan | United States | 1,988 | 0.0192 | 0.0277 | **−31%** | 0.0404 | 0.0646 | 0.925 |
+| Markham | Canada | 1,250 | 0.0174 | 0.0257 | **−32%** | 0.0347 | 0.0583 | 0.941 |
+| Milton | Canada | 847 | 0.0210 | 0.0328 | **−36%** | 0.0444 | 0.0796 | 0.954 |
+| Mississauga | Canada | 2,483 | 0.0159 | 0.0223 | **−29%** | 0.0306 | 0.0475 | 0.919 |
 | Monaco | Monaco | 1,184 | 0.0168 | 0.0237 | **−29%** | 0.0332 | 0.0521 | 0.929 |
 | Montreal | Canada | 2,737 | 0.0169 | 0.0244 | **−31%** | 0.0333 | 0.0546 | 0.932 |
 | Nairobi | Kenya | 1,199 | 0.0179 | 0.0264 | **−32%** | 0.0365 | 0.0607 | 0.937 |
+| Newmarket | Canada | 1,101 | 0.0200 | 0.0307 | **−35%** | 0.0418 | 0.0727 | 0.952 |
+| Oakville | Canada | 903 | 0.0196 | 0.0295 | **−34%** | 0.0410 | 0.0696 | 0.947 |
+| Oshawa | Canada | 1,314 | 0.0180 | 0.0268 | **−33%** | 0.0367 | 0.0620 | 0.939 |
+| Pickering | Canada | 1,270 | 0.0185 | 0.0280 | **−34%** | 0.0377 | 0.0652 | 0.946 |
 | Quebec City | Canada | 692 | 0.0206 | 0.0315 | **−35%** | 0.0436 | 0.0761 | 0.948 |
+| Richmond Hill | Canada | 967 | 0.0184 | 0.0279 | **−34%** | 0.0375 | 0.0649 | 0.949 |
 | Riyadh | Saudi Arabia | 1,562 | 0.0196 | 0.0307 | **−36%** | 0.0406 | 0.0736 | 0.952 |
 | San Diego | United States | 3,155 | 0.0173 | 0.0244 | **−29%** | 0.0349 | 0.0542 | 0.920 |
 | Seoul | South Korea | 1,234 | 0.0179 | 0.0257 | **−30%** | 0.0362 | 0.0583 | 0.939 |
@@ -221,7 +240,9 @@ The list keeps only the worst segment of each road, so one long avenue doesn't f
 | Tokyo | Japan | 3,327 | 0.0178 | 0.0259 | **−31%** | 0.0361 | 0.0590 | 0.936 |
 | Toronto | Canada | 2,950 | 0.0183 | 0.0266 | **−31%** | 0.0380 | 0.0613 | 0.930 |
 | Vancouver | Canada | 1,920 | 0.0169 | 0.0248 | **−32%** | 0.0336 | 0.0557 | 0.927 |
+| Vaughan | Canada | 1,058 | 0.0183 | 0.0273 | **−33%** | 0.0372 | 0.0627 | 0.946 |
 | Victoria | Canada | 1,286 | 0.0211 | 0.0318 | **−34%** | 0.0451 | 0.0763 | 0.948 |
+| Whitby | Canada | 1,173 | 0.0202 | 0.0308 | **−34%** | 0.0428 | 0.0740 | 0.948 |
 
 </details>
 
@@ -233,6 +254,7 @@ Every city below was built from live OpenStreetMap data with [`scripts/build_cit
 
 | Region | Cities |
 |---|---|
+| **Greater Toronto Area** | Mississauga · Brampton · Markham · Vaughan · Richmond Hill · Oakville · Burlington · Oshawa · Whitby · Ajax · Pickering · Milton · Newmarket |
 | **Canada** | Toronto · Montreal · Vancouver · Calgary · Edmonton · Quebec City · Kitchener–Waterloo · London (Ontario) · Kelowna · Victoria |
 | **United States** | Manhattan · Boston · Atlanta · Los Angeles · San Diego |
 | **Middle East** | Riyadh · Jeddah · Dubai · Doha · Tehran · Baku |
@@ -256,10 +278,11 @@ Interactive docs at **`/docs`**. Every city has its own endpoints under `/api/ci
 | GET | `/api/health` | Liveness and number of cities |
 | GET | `/api/cities` | Ready cities, plus any being built |
 | POST | `/api/cities` | Build a city: `{"query": "Doha, Qatar", "radius_m": 3500, "road_level": "drive", "days": 7, "engine": "synthetic", "weekend": null}` → `202` |
-| GET | `/api/cities/{slug}/status` | Build progress: `geocoding → downloading → simulating → training → ready` |
+| GET | `/api/cities/{slug}/status` | Build progress: `geocoding → downloading → simulating → training → detail → ready` |
 | DELETE | `/api/cities/{slug}` | Remove a city |
 | GET | `/api/cities/{slug}/summary` | Network, locale, data range and model metrics |
 | GET | `/api/cities/{slug}/network` | Road network as GeoJSON |
+| GET | `/api/cities/{slug}/context` | Map detail (streets, water, parks, rail) as GeoJSON |
 | GET | `/api/cities/{slug}/timestamps` | Available local timestamps |
 | GET | `/api/cities/{slug}/congestion?at=` | Observed congestion per segment (GeoJSON) |
 | GET | `/api/cities/{slug}/predict?at=` | Congestion forecast 15 minutes ahead (GeoJSON) |
@@ -284,6 +307,7 @@ smart-traffic city add "PLACE" [--radius M] [--level major|drive|all] [--days N]
                                [--engine synthetic|sumo] [--weekend fri,sat] [--slug NAME]
 smart-traffic city list
 smart-traffic city remove SLUG
+smart-traffic city detail [SLUG ...] [--all]   # download the map detail layer for existing cities
 smart-traffic train --city SLUG [--horizon STEPS]
 smart-traffic serve [--host H] [--port P] [--reload]
 ```
@@ -305,7 +329,7 @@ smart-traffic serve [--host H] [--port P] [--reload]
 
 ```
 src/smart_traffic/
-  network/      RoadNetwork model · OpenStreetMap/Overpass loader · synthetic grid
+  network/      RoadNetwork model · OpenStreetMap/Overpass loader · map detail layer · synthetic grid
   simulation/   traffic model · SUMO/TraCI pipeline
   prediction/   feature engineering · gradient-boosted forecaster
   analysis/     bottleneck ranking

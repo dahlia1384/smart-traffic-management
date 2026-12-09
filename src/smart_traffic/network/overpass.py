@@ -93,8 +93,13 @@ def fetch_roads(lat: float, lon: float, radius_m: float = 3000, level: str = "dr
         f"(around:{int(radius_m)},{lat},{lon});"
         "(._;>;);out body;"
     )
+    return overpass(query, timeout)
+
+
+def overpass(query: str, timeout: int = 180) -> dict:
+    """POST a query to Overpass, retrying across mirrors on rate limits and errors."""
     last_error: Exception | None = None
-    for attempt, url in enumerate(OVERPASS_URLS * 2):
+    for attempt, url in enumerate(OVERPASS_URLS * 3):
         try:
             resp = requests.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=timeout + 30)
             if resp.status_code in (429, 502, 503, 504):
@@ -103,7 +108,7 @@ def fetch_roads(lat: float, lon: float, radius_m: float = 3000, level: str = "dr
             return resp.json()
         except (requests.RequestException, ValueError) as exc:
             last_error = exc
-            time.sleep(min(2 + 3 * attempt, 10))
+            time.sleep(min(3 + 4 * attempt, 20))
     raise RuntimeError(f"Overpass request failed: {last_error}")
 
 

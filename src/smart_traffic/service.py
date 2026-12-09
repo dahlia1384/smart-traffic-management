@@ -57,6 +57,7 @@ class TrafficService:
         self.locale = locale or CityLocale()
         self.meta: dict[str, Any] = dict(meta or {})
         self._bottlenecks: pd.DataFrame | None = None
+        self.context: dict[str, Any] | None = None  # map detail layer, set while building
         self._lock = threading.Lock()
 
     # -------------------------------------------------------------- time

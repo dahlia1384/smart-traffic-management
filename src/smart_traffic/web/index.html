@@ -87,10 +87,10 @@
     <section id="world-view" class="view" hidden>
       <div class="city-head">
         <h2>All cities</h2>
-        <p class="muted">Average weekday rush-hour congestion. Click a city to open it.</p>
+        <p class="muted">Grouped by country and state or province, with average weekday rush-hour congestion. Click a city to open it.</p>
       </div>
       <div class="card grow">
-        <ol id="city-list" class="list"></ol>
+        <div id="city-list" class="tree"></div>
       </div>
     </section>
 
@@ -135,8 +135,8 @@
         <label class="field">Roads
           <select id="add-level">
             <option value="major">Major roads</option>
-            <option value="drive" selected>Major + local arterials</option>
-            <option value="all">All streets</option>
+            <option value="drive">Major + local arterials</option>
+            <option value="all" selected>All streets</option>
           </select>
         </label>
       </div>

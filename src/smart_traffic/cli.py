@@ -161,7 +161,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument(
         "--level",
         choices=["major", "drive", "all"],
-        default="drive",
+        default="all",
         help="major = motorway..secondary, drive = + tertiary, all = + residential",
     )
     p.add_argument("--days", type=int, default=7, help="days of traffic to simulate")

@@ -30,6 +30,12 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// Two-letter country code → flag emoji (regional indicator letters).
+function flagEmoji(code) {
+  if (!/^[a-z]{2}$/i.test(code || "")) return "";
+  return String.fromCodePoint(...[...code.toUpperCase()].map((ch) => 0x1f1a5 + ch.charCodeAt(0)));
+}
+
 async function api(path, opts) {
   state.pending++;
   $("loading").hidden = false;
@@ -246,47 +252,117 @@ async function loadBottlenecks() {
 }
 
 // ------------------------------------------------------------- cities
+// Country -> state/province -> city. Cities with no region (city-states) sit straight under the country.
+function groupCities(cities) {
+  const countries = new Map();
+  for (const c of cities) {
+    const country = c.country || "Other";
+    const region = c.region && c.region !== c.name ? c.region : "";
+    if (!countries.has(country)) countries.set(country, { code: c.country_code, regions: new Map() });
+    const g = countries.get(country);
+    g.code ||= c.country_code;
+    if (!g.regions.has(region)) g.regions.set(region, []);
+    g.regions.get(region).push(c);
+  }
+  const byName = (a, b) => a.localeCompare(b);
+  return [...countries.keys()].sort(byName).map((country) => {
+    const g = countries.get(country);
+    const regions = [...g.regions.keys()].sort((a, b) => (a === "") - (b === "") || byName(a, b))
+      .map((region) => ({ region, cities: g.regions.get(region).sort((a, b) => byName(a.name, b.name)) }));
+    return { country, code: g.code, count: regions.reduce((n, r) => n + r.cities.length, 0), regions };
+  });
+}
+
 async function refreshCities() {
   const cities = await api("/api/cities");
+  readyCities = cities.filter((c) => c.state === "ready");
   const sel = $("city-select");
   sel.innerHTML = "";
-  for (const c of cities.filter((c) => c.state === "ready")) {
+  const addOption = (parent, c, label) => {
     const opt = document.createElement("option");
     opt.value = c.slug;
-    opt.textContent = c.country && c.name !== c.country ? `${c.name}, ${c.country}` : c.name;
-    sel.appendChild(opt);
+    opt.textContent = label;
+    parent.appendChild(opt);
+  };
+  const demo = readyCities.filter((c) => c.slug === "demo");
+  for (const c of demo) addOption(sel, c, c.name);
+  for (const g of groupCities(readyCities.filter((c) => c.slug !== "demo"))) {
+    for (const r of g.regions) {
+      const group = document.createElement("optgroup");
+      group.label = [`${flagEmoji(g.code)} ${g.country}`.trim(), r.region].filter(Boolean).join(" · ");
+      for (const c of r.cities) addOption(group, c, c.name);
+      sel.appendChild(group);
+    }
   }
   if (state.city) sel.value = state.city;
-  readyCities = cities.filter((c) => c.state === "ready");
   renderWorld(cities);
   return cities;
 }
 
+function cityRow(c) {
+  const isReady = c.state === "ready";
+  const level = c.rush_hour_congestion ?? c.latest_mean_congestion;
+  const li = document.createElement("li");
+  li.innerHTML = `
+    <span class="swatch" style="background:${isReady ? colorFor(level * 2) : "#4b5263"}"></span>
+    <div class="body">
+      <div class="row"><span class="name">${esc(c.name)}</span><span class="score">${isReady ? pct(level) : esc(c.state)}</span></div>
+      <div class="sub">${c.edges ? `${c.edges.toLocaleString()} segments` : ""}${c.timezone ? ` · ${esc(c.timezone)}` : ""}</div>
+    </div>`;
+  if (isReady) li.addEventListener("click", () => openCity(c.slug));
+  return li;
+}
+
 function renderWorld(cities) {
-  $("city-list").innerHTML = "";
+  const tree = $("city-list");
+  const open = new Set([...tree.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+  const first = !tree.children.length;
+  tree.innerHTML = "";
   state.worldLayer.clearLayers();
-  const ready = cities.filter((c) => c.state === "ready")
-    .sort((a, b) => (b.rush_hour_congestion ?? 0) - (a.rush_hour_congestion ?? 0));
-  for (const c of [...ready, ...cities.filter((c) => c.state !== "ready")]) {
-    const isReady = c.state === "ready";
-    const level = c.rush_hour_congestion ?? c.latest_mean_congestion;
-    const li = document.createElement("li");
-    li.innerHTML = `
-      <span class="swatch" style="background:${isReady ? colorFor(level * 2) : "#4b5263"}"></span>
-      <div class="body">
-        <div class="row"><span class="name">${esc(c.name)}</span><span class="score">${isReady ? pct(level) : esc(c.state)}</span></div>
-        <div class="sub">${esc(c.country || "")}${c.edges ? ` · ${c.edges.toLocaleString()} segments` : ""}${c.timezone ? ` · ${esc(c.timezone)}` : ""}</div>
-      </div>`;
-    if (isReady) li.addEventListener("click", () => openCity(c.slug));
-    $("city-list").appendChild(li);
-    if (isReady && c.center) {
-      L.circleMarker(c.center, {
-        radius: 8 + Math.sqrt(c.edges || 100) / 7,
-        color: "rgba(255,255,255,.85)", weight: 1.5, fillOpacity: 0.9, fillColor: colorFor(level * 2),
-      }).bindTooltip(`<b>${esc(c.name)}</b><br>${pct(level)} rush-hour congestion`, { direction: "top", offset: [0, -6] })
-        .on("click", () => openCity(c.slug))
-        .addTo(state.worldLayer);
+
+  const building = cities.filter((c) => c.state !== "ready");
+  if (building.length) {
+    const ol = document.createElement("ol");
+    ol.className = "list";
+    building.forEach((c) => ol.appendChild(cityRow(c)));
+    tree.insertAdjacentHTML("beforeend", '<div class="tree-label">Building</div>');
+    tree.appendChild(ol);
+  }
+
+  for (const g of groupCities(readyCities)) {
+    const country = document.createElement("details");
+    country.className = "country";
+    country.dataset.key = g.country;
+    country.open = first || open.has(g.country);
+    country.innerHTML = `<summary><span class="flag">${flagEmoji(g.code)}</span><span class="label">${esc(g.country)}</span><span class="count">${g.count}</span></summary>`;
+    for (const r of g.regions) {
+      const ol = document.createElement("ol");
+      ol.className = "list";
+      r.cities.forEach((c) => ol.appendChild(cityRow(c)));
+      if (r.region) {
+        const region = document.createElement("details");
+        region.className = "region";
+        region.dataset.key = `${g.country}/${r.region}`;
+        region.open = first || open.has(region.dataset.key);
+        region.innerHTML = `<summary><span class="label">${esc(r.region)}</span><span class="count">${r.cities.length}</span></summary>`;
+        region.appendChild(ol);
+        country.appendChild(region);
+      } else {
+        country.appendChild(ol);
+      }
     }
+    tree.appendChild(country);
+  }
+
+  for (const c of readyCities) {
+    if (!c.center) continue;
+    const level = c.rush_hour_congestion ?? c.latest_mean_congestion;
+    L.circleMarker(c.center, {
+      radius: 8 + Math.sqrt(c.edges || 100) / 7,
+      color: "rgba(255,255,255,.85)", weight: 1.5, fillOpacity: 0.9, fillColor: colorFor(level * 2),
+    }).bindTooltip(`<b>${esc(c.name)}</b><br>${pct(level)} rush-hour congestion`, { direction: "top", offset: [0, -6] })
+      .on("click", () => openCity(c.slug))
+      .addTo(state.worldLayer);
   }
 }
 
@@ -326,6 +402,8 @@ async function openCity(slug) {
   state.thin = summary.network.edges > 600;
   const loc = summary.locale;
   $("city-name").textContent = summary.city.name || summary.network.name;
+  const flag = flagEmoji(loc.country_code);
+  if (flag) $("city-name").insertAdjacentHTML("beforeend", ` <span class="flag" title="${esc(summary.city.country || "")}">${flag}</span>`);
   $("city-meta").textContent = summary.city.display_name || "";
   const weekend = loc.weekend_days.map((x) => DAY_NAMES[x]).join("–");
   $("city-chips").innerHTML = [

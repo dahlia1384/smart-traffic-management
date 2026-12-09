@@ -85,6 +85,7 @@ def geocode(query: str, timeout: int = 20) -> dict[str, Any]:
         "bbox": [s, w, n, e],
         "country_code": address.get("country_code", ""),
         "country": address.get("country", ""),
+        "region": address.get("state") or address.get("province") or address.get("region") or "",
     }
 
 

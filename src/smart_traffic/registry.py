@@ -42,12 +42,14 @@ def slugify(text: str) -> str:
 class CityRequest:
     query: str
     radius_m: float = 3000
-    road_level: str = "drive"
+    road_level: str = "all"
     days: int = 7
     engine: str = "synthetic"  # or "sumo"
     weekend_days: tuple[int, ...] | None = None
     slug: str | None = None
     workdir: str | None = None
+    # Map detail to reuse instead of downloading it again (e.g. when rebuilding a city).
+    context: dict | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -65,6 +67,21 @@ class CityJob:
         return asdict(self)
 
 
+def region_from_display_name(meta: dict[str, Any]) -> str:
+    """Best-effort state/province for cities saved before ``region`` was stored.
+
+    Nominatim's display name runs from the place to the country; the part just before the
+    country (skipping postcodes) is the state or province in nearly every country.
+    """
+    parts = [p.strip() for p in str(meta.get("display_name") or "").split(",")]
+    if meta.get("country") and parts and parts[-1] == meta["country"]:
+        parts = parts[:-1]
+    parts = [p for p in parts if p and not any(ch.isdigit() for ch in p)]
+    if len(parts) < 2 or "(" in parts[-1] or ")" in parts[-1]:
+        return ""
+    return parts[-1]
+
+
 def build_city(req: CityRequest, progress: Progress) -> TrafficService:
     """Geocode -> download roads -> simulate traffic -> train. Returns an unsaved service."""
     from .network.context import fetch_context
@@ -78,6 +95,7 @@ def build_city(req: CityRequest, progress: Progress) -> TrafficService:
         "name": req.query.split(",")[0].strip() or place["name"],
         "display_name": place["display_name"],
         "country": place["country"],
+        "region": place.get("region", ""),
         "query": req.query,
         "center": [place["lat"], place["lon"]],
         "radius_m": req.radius_m,
@@ -118,6 +136,9 @@ def build_city(req: CityRequest, progress: Progress) -> TrafficService:
 
     progress("training", "Training the congestion forecaster", 0.7)
     service.retrain()
+    if req.context is not None:
+        service.context = req.context
+        return service
     progress("detail", "Downloading map detail (streets, water, parks, rail)", 0.85)
     try:
         service.context = fetch_context(place["lat"], place["lon"], req.radius_m * 1.15)
@@ -164,6 +185,8 @@ class CityRegistry:
                     "name": meta.get("name", slug),
                     "display_name": meta.get("display_name"),
                     "country": meta.get("country"),
+                    "country_code": (meta.get("locale") or {}).get("country_code"),
+                    "region": meta.get("region") or region_from_display_name(meta),
                     "center": meta.get("center"),
                     "edges": meta.get("edges"),
                     "source": meta.get("source"),

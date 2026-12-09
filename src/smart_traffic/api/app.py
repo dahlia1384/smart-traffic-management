@@ -26,7 +26,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 class CityCreate(BaseModel):
     query: str = Field(..., min_length=2, max_length=200, examples=["Nairobi, Kenya"])
     radius_m: float = Field(3000, ge=500, le=10_000, description="Radius around the city centre")
-    road_level: Literal["major", "drive", "all"] = "drive"
+    road_level: Literal["major", "drive", "all"] = "all"
     days: int = Field(7, ge=3, le=28, description="Days of traffic to simulate")
     engine: Literal["synthetic", "sumo"] = "synthetic"
     weekend: str | None = Field(None, examples=["fri,sat"], description="Override the local weekend days")

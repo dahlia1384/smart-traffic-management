@@ -35,7 +35,7 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 
 ## What it does
 
-1. **Builds any city's road network from OpenStreetMap.** Type a place name, such as *Nairobi*, *Baku* or *東京*. The system downloads the drivable roads around it, splits them at intersections, applies one-way rules and keeps the part of the network you can drive around in.
+1. **Builds any city's road network from OpenStreetMap.** Type a place name, such as *Nairobi*, *Baku* or *東京*. The system downloads every drivable street around it, from motorways down to residential streets, splits them at intersections, applies one-way rules and keeps the part of the network you can drive around in.
 2. **Produces traffic measurements** every 5 minutes on every road segment. These come either from a **SUMO** microsimulation or from a built-in traffic model with rush hours, incidents and queues that spill back onto the roads feeding a jam.
 3. **Forecasts congestion 15 minutes ahead** with a gradient-boosted model that uses each road's recent history and its neighbours' state.
 4. **Ranks bottlenecks**: roads that stay congested at rush hour, with traffic queued on the roads feeding them while the roads leaving them flow freely.
@@ -254,6 +254,7 @@ Every city below was built from live OpenStreetMap data with [`scripts/build_cit
 
 | Region | Cities |
 |---|---|
+| **Metro Vancouver** | Burnaby · Surrey · Richmond · Coquitlam · North Vancouver · West Vancouver · New Westminster · Delta · Langley · Maple Ridge · Port Coquitlam · Port Moody · White Rock · Pitt Meadows |
 | **Greater Toronto Area** | Mississauga · Brampton · Markham · Vaughan · Richmond Hill · Oakville · Burlington · Oshawa · Whitby · Ajax · Pickering · Milton · Newmarket |
 | **Canada** | Toronto · Montreal · Vancouver · Calgary · Edmonton · Quebec City · Kitchener–Waterloo · London (Ontario) · Kelowna · Victoria |
 | **United States** | Manhattan · Boston · Atlanta · Los Angeles · San Diego |
@@ -266,7 +267,8 @@ Every city below was built from live OpenStreetMap data with [`scripts/build_cit
 
 - **The road networks are real; the traffic is not.** Unless you run the SUMO engine or load your own measurements, congestion comes from the built-in traffic model. The accuracy figures show how well the forecaster learns that model's patterns of demand, incidents and spillback. They are not a claim about real traffic in these cities. To use real data, write detector or probe measurements in the format above and run `smart-traffic train`.
 - **Demand is the same shape everywhere.** Every city has the same rush-hour times (shifted for local weekends) and demand concentrated on central roads. Real cities differ: school runs, events, weather, transit.
-- **Each city is a 1.5–6 km radius around its centre**, so traffic entering from outside is not modelled.
+- **Each city is a 1.5–5 km radius around its centre**, so traffic entering from outside is not modelled.
+- **Every street is simulated by default** (`--level all`). Use `--level drive` (arterials and up) or `--level major` for very large areas: memory grows with the number of segments, about 0.6 MB each during a build.
 - **The weekend, driving-side and units tables are a snapshot** and can be overridden per city.
 
 ## API
@@ -277,7 +279,7 @@ Interactive docs at **`/docs`**. Every city has its own endpoints under `/api/ci
 |---|---|---|
 | GET | `/api/health` | Liveness and number of cities |
 | GET | `/api/cities` | Ready cities, plus any being built |
-| POST | `/api/cities` | Build a city: `{"query": "Doha, Qatar", "radius_m": 3500, "road_level": "drive", "days": 7, "engine": "synthetic", "weekend": null}` → `202` |
+| POST | `/api/cities` | Build a city: `{"query": "Doha, Qatar", "radius_m": 3500, "road_level": "all", "days": 7, "engine": "synthetic", "weekend": null}` → `202` |
 | GET | `/api/cities/{slug}/status` | Build progress: `geocoding → downloading → simulating → training → detail → ready` |
 | DELETE | `/api/cities/{slug}` | Remove a city |
 | GET | `/api/cities/{slug}/summary` | Network, locale, data range and model metrics |
@@ -303,7 +305,7 @@ curl "localhost:8000/api/cities/baku-azerbaijan/bottlenecks?top=5"
 
 ```text
 smart-traffic demo                       # synthetic demo city, no network needed
-smart-traffic city add "PLACE" [--radius M] [--level major|drive|all] [--days N]
+smart-traffic city add "PLACE" [--radius M] [--level all|drive|major] [--days N]
                                [--engine synthetic|sumo] [--weekend fri,sat] [--slug NAME]
 smart-traffic city list
 smart-traffic city remove SLUG

@@ -57,6 +57,7 @@ select:focus, input[type="text"]:focus { border-color: var(--accent); box-shadow
 .view { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow-y: auto;
   margin: 0 -6px; padding: 0 6px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .city-head h2 { font-size: 22px; font-weight: 650; }
+.city-head h2 .flag { font-size: 15px; vertical-align: 2px; margin-left: 2px; }
 .city-head p { margin: 2px 0 0; font-size: 13px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
@@ -188,3 +189,23 @@ dialog::backdrop { background: rgba(5, 6, 10, .6); backdrop-filter: blur(3px); }
   #map-wrap { height: 45%; }
   .legend { display: none; }
 }
+
+/* All cities: country -> state/province -> city */
+.tree { overflow-y: auto; flex: 1; scrollbar-width: thin; margin: -4px; padding: 4px; }
+.tree-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 6px 8px 2px; }
+.tree summary { list-style: none; display: flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 7px 8px; border-radius: 8px; user-select: none; }
+.tree summary::-webkit-details-marker { display: none; }
+.tree summary::before { content: ""; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); transition: transform .15s; flex: none; }
+.tree details[open] > summary::before { transform: rotate(45deg); }
+.tree summary:hover { background: var(--card-hover); }
+.tree summary .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree summary .count { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tree .country > summary { font-weight: 650; }
+.tree .country > summary .flag { font-size: 14px; line-height: 1; }
+.tree .country + .country { margin-top: 2px; }
+.tree .country > :not(summary) { margin-left: 14px; }
+.tree .region > summary { font-size: 13px; color: var(--muted); font-weight: 550; padding: 5px 8px; }
+.tree .region > .list { margin-left: 12px; }
+.tree .list { overflow: visible; flex: none; }

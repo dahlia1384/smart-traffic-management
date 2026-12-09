@@ -117,6 +117,36 @@ async function loadContext() {
   }).addTo(map);
 }
 
+// Traffic is drawn on a canvas: cities with every street have tens of thousands of segments.
+map.createPane("traffic").style.zIndex = 420;
+const trafficRenderer = L.canvas({ pane: "traffic", padding: 0.3, tolerance: 4 });
+const CLASS_WEIGHT = {
+  motorway: 4.2, trunk: 3.8, primary: 3.2, secondary: 2.6, tertiary: 2.1,
+  motorway_link: 2.2, trunk_link: 2.0, primary_link: 1.8, secondary_link: 1.6, tertiary_link: 1.4,
+};
+function roadWeight(p) {
+  const base = CLASS_WEIGHT[p.road_class] ?? 1.1;
+  const zoom = map.getZoom();
+  const scale = zoom >= 16 ? 1.6 : zoom >= 15 ? 1.3 : zoom >= 14 ? 1.0 : 0.8;
+  return (base + Math.min(p.lanes, 4) * 0.15) * scale;
+}
+function roadStyle(f) {
+  const v = valueOf(f.properties);
+  const minor = !(f.properties.road_class in CLASS_WEIGHT);
+  if (f.properties.edge_id === state.selected) {
+    return { color: "#ffffff", weight: roadWeight(f.properties) + 3, opacity: 1, lineCap: "round", lineJoin: "round" };
+  }
+  return {
+    color: colorFor(v),
+    weight: roadWeight(f.properties),
+    // Quiet side streets recede; congested ones stay bright so problems stand out.
+    opacity: minor ? 0.45 + Math.min(v ?? 0, 0.6) : 0.95,
+    lineCap: "round",
+    lineJoin: "round",
+  };
+}
+map.on("zoomend", () => { if (state.layer) state.layer.setStyle(roadStyle); });
+
 const valueOf = (p) => (state.mode === "observed" ? p.congestion : p.predicted_congestion);
 
 function popupHtml(p) {
@@ -136,13 +166,8 @@ async function loadLayer(fit = false) {
   const path = state.mode === "observed" ? "congestion" : "predict";
   const geo = await cityApi(`/${path}?at=${encodeURIComponent(ts)}`);
   const layer = L.geoJSON(geo, {
-    style: (f) => ({
-      color: colorFor(valueOf(f.properties)),
-      weight: state.thin ? 1.4 + f.properties.lanes * 0.7 : 2.5 + f.properties.lanes * 1.4,
-      opacity: 0.95,
-      lineCap: "round",
-      lineJoin: "round",
-    }),
+    renderer: trafficRenderer,
+    style: roadStyle,
     onEachFeature: (f, l) => {
       l.bindPopup(() => popupHtml(f.properties), { maxWidth: 260 });
       l.on("click", () => selectEdge(f.properties.edge_id));
@@ -220,6 +245,7 @@ async function loadCitywide() {
 
 async function selectEdge(edgeId) {
   state.selected = edgeId;
+  if (state.layer) state.layer.setStyle(roadStyle);
   const ts = state.timestamps[state.idx];
   const data = await cityApi(`/edges/${encodeURIComponent(edgeId)}/timeseries?end=${encodeURIComponent(ts)}&hours=24`);
   $("edge-section").hidden = false;
@@ -284,6 +310,9 @@ async function refreshCities() {
     opt.textContent = label;
     parent.appendChild(opt);
   };
+  const placeholder = new Option("Choose a city…", "");
+  placeholder.hidden = true;
+  sel.appendChild(placeholder);
   const demo = readyCities.filter((c) => c.slug === "demo");
   for (const c of demo) addOption(sel, c, c.name);
   for (const g of groupCities(readyCities.filter((c) => c.slug !== "demo"))) {
@@ -294,7 +323,7 @@ async function refreshCities() {
       sel.appendChild(group);
     }
   }
-  if (state.city) sel.value = state.city;
+  sel.value = $("world-view").hidden && state.city ? state.city : "";
   renderWorld(cities);
   return cities;
 }
@@ -368,6 +397,7 @@ function renderWorld(cities) {
 
 function showWorld() {
   stopPlaying();
+  $("city-select").value = "";
   if (state.layer) { map.removeLayer(state.layer); state.layer = null; }
   if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
   $("city-view").hidden = true;
@@ -531,7 +561,11 @@ $("mode-observed").addEventListener("click", () => setMode("observed"));
 $("mode-predicted").addEventListener("click", () => setMode("predicted"));
 $("city-select").addEventListener("change", (e) => openCity(e.target.value));
 $("world-btn").addEventListener("click", showWorld);
-$("edge-close").addEventListener("click", () => { $("edge-section").hidden = true; state.selected = null; });
+$("edge-close").addEventListener("click", () => {
+  $("edge-section").hidden = true;
+  state.selected = null;
+  if (state.layer) state.layer.setStyle(roadStyle);
+});
 $("play").addEventListener("click", () => {
   if (state.playing) return stopPlaying();
   $("play").classList.add("playing");

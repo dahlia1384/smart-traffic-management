@@ -6,6 +6,8 @@
   <meta name="color-scheme" content="dark" />
   <title>Smart Traffic · Congestion forecasting for any city</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f8cff'/%3E%3Cpath d='M9 22c3-9 11-3 14-12' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://rsms.me" />
+  <link rel="stylesheet" href="https://rsms.me/inter/inter.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -13,7 +15,9 @@
   <aside id="panel">
     <header class="brand">
       <div class="logo" aria-hidden="true">
-        <svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8"/><path d="M9 22c3-9 11-3 14-12"/></svg>
+        <svg viewBox="0 0 32 32"><defs><linearGradient id="logo-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#6aa0ff"/><stop offset="1" stop-color="#3d6ff0"/></linearGradient></defs>
+          <rect width="32" height="32" rx="9"/><path d="M9 22c3-9 11-3 14-12"/></svg>
       </div>
       <div>
         <h1>Smart Traffic</h1>
@@ -42,9 +46,9 @@
       </div>
 
       <div class="kpis">
-        <div class="kpi"><label>Mean congestion</label><span id="stat-congestion">–</span></div>
-        <div class="kpi"><label>Severe segments</label><span id="stat-severe">–</span></div>
-        <div class="kpi"><label>Forecast error</label><span id="stat-mae">–</span></div>
+        <div class="kpi" style="--kpi:#facc15"><label>Congestion</label><span id="stat-congestion">–</span></div>
+        <div class="kpi" style="--kpi:#f05252"><label>Severe roads</label><span id="stat-severe">–</span></div>
+        <div class="kpi" style="--kpi:#4f8cff"><label>Forecast error</label><span id="stat-mae">–</span></div>
       </div>
 
       <div class="card">

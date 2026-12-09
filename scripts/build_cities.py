@@ -98,6 +98,48 @@ CITIES: dict[str, list[tuple[str, int, str, str | None]]] = {
         ("Minneapolis, Minnesota, USA", 3000, "all", None),
         ("Portland, Oregon, USA", 3000, "all", None),
     ],
+    "europe": [
+        ("Paris, France", 3000, "all", None),
+        ("Madrid, Spain", 3000, "all", None),
+        ("Barcelona, Spain", 3000, "all", None),
+        ("Rome, Italy", 3000, "all", None),
+        ("Milan, Italy", 3000, "all", None),
+        ("Amsterdam, Netherlands", 2500, "all", None),
+        ("Brussels, Belgium", 2500, "all", None),
+        ("Vienna, Austria", 3000, "all", None),
+        ("Munich, Germany", 3000, "all", None),
+        ("Hamburg, Germany", 3000, "all", None),
+        ("Zurich, Switzerland", 2500, "all", None),
+        ("Prague, Czechia", 3000, "all", None),
+        ("Warsaw city, Poland", 3000, "all", "warsaw-poland", "Warsaw"),
+        ("Budapest, Budapest, Hungary", 3000, "all", "budapest-hungary"),
+        ("Copenhagen, Denmark", 2500, "all", None),
+        ("Stockholm, Sweden", 2500, "all", None),
+        ("Oslo, Norway", 2500, "all", None),
+        ("Helsinki, Finland", 2500, "all", None),
+        ("Dublin, Ireland", 2500, "all", None),
+        ("Lisbon, Portugal", 2500, "all", None),
+        ("Athens, Greece", 3000, "all", None),
+        ("Istanbul, Turkey", 3000, "all", None),
+    ],
+    "iran": [
+        ("Mashhad, Iran", 3000, "all", None),
+        ("Isfahan, Iran", 3000, "all", None),
+        ("Karaj, Iran", 3000, "all", None),
+        ("Shiraz, Iran", 3000, "all", None),
+        ("Tabriz, Iran", 3000, "all", None),
+        ("Qom, Iran", 3000, "all", None),
+        ("Ahvaz, Iran", 3000, "all", None),
+        ("Kermanshah, Kermanshah Province, Iran", 3000, "all", None),
+        ("Urmia, Iran", 3000, "all", None),
+        ("Rasht, Iran", 3000, "all", None),
+        ("Kerman, Kerman Province, Iran", 3000, "all", None),
+        ("Yazd, Yazd Province, Iran", 3000, "all", None),
+        ("Hamadan, Hamadan Province, Iran", 3000, "all", None),
+        ("Arak, Iran", 3000, "all", None),
+        ("Bandar Abbas, Iran", 3000, "all", None),
+        ("Zahedan, Iran", 3000, "all", None),
+    ],
     "gulf": [
         ("Jeddah, Saudi Arabia", 4000, "all", None),
         ("Dubai, United Arab Emirates", 4000, "all", None),
@@ -136,7 +178,8 @@ def main() -> None:
     groups = [args.only] if args.only else list(CITIES)
     todo = [c for g in groups for c in CITIES[g]]
     failed = []
-    for query, radius, level, slug in todo:
+    for query, radius, level, slug, *extra in todo:
+        name = extra[0] if extra else None
         target = slug or slugify(query)
         if registry.exists(target) and args.rebuild:
             meta = json.loads((registry.path(target) / "meta.json").read_text())
@@ -148,7 +191,7 @@ def main() -> None:
                 from smart_traffic.network.context import load_context
 
                 context = load_context(registry.path(target))
-            req = CityRequest(query, radius_m=radius, road_level=level, slug=target, context=context)
+            req = CityRequest(query, radius_m=radius, road_level=level, slug=target, context=context, name=name)
             ok = build(registry, req, args.pause)
             if not ok:
                 failed.append(target)
@@ -165,7 +208,8 @@ def main() -> None:
             else:
                 print(f"✓ {target} (exists)")
             continue
-        if not build(registry, CityRequest(query, radius_m=radius, road_level=level, slug=target), args.pause):
+        req = CityRequest(query, radius_m=radius, road_level=level, slug=target, name=name)
+        if not build(registry, req, args.pause):
             failed.append(target)
         time.sleep(args.pause)
     if failed:

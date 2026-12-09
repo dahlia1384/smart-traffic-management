@@ -69,6 +69,8 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 - **Time slider** with play/pause (press the space bar), stepping through the week in the city's **local time**.
 - **Observed / Forecast** toggle.
 - **Map detail layer**: water, parks, rail and every minor street are drawn under the traffic in muted tones.
+- **Highway travel times**: minutes to drive each main highway in each direction, against free-flow time, for the observed time or the forecast. Click one to focus it on the map.
+- **Moving vehicles**: a toggle animates cars, motorcycles, trucks and buses along the roads, placed by each road's traffic density and moving at its speed (8× real time), so jams look slow and crowded.
 - **Click any road** to see its speed, flow and last 24 hours. **Click a bottleneck** to fly the map to it.
 - Speeds are shown in **km/h or mph** depending on the country.
 - **Shareable links**: the address keeps the city, view and time, e.g. `/#city=tokyo-japan&mode=forecast&t=2026-01-09T17:30:00`.
@@ -126,6 +128,7 @@ flowchart LR
 | SUMO | [`simulation/sumo.py`](src/smart_traffic/simulation/sumo.py) | `netconvert` with guessed traffic signals and ramps; hourly `randomTrips.py` demand that varies by time of day; TraCI edge subscriptions summed into 5-minute intervals |
 | Forecast | [`prediction/`](src/smart_traffic/prediction) | 18 features; `HistGradientBoostingRegressor`; split by time, not at random |
 | Bottlenecks | [`analysis/bottlenecks.py`](src/smart_traffic/analysis/bottlenecks.py) | Weighted score, one entry per road |
+| Travel times | [`analysis/corridors.py`](src/smart_traffic/analysis/corridors.py) | Highways split by direction along their axis; span ÷ harmonic-mean speed |
 | Serve | [`api/app.py`](src/smart_traffic/api/app.py), [`registry.py`](src/smart_traffic/registry.py) | Many cities on disk; the most recently used stay in memory; background build jobs |
 
 All traffic sources write the same columns (`timestamp, edge_id, mean_speed_kph, free_flow_kph, congestion, occupancy, flow_vph, vehicle_count`). The forecaster, the bottleneck ranking and the API work the same way on any of them, including real detector data in that format.
@@ -289,6 +292,7 @@ Interactive docs at **`/docs`**. Every city has its own endpoints under `/api/ci
 | GET | `/api/cities/{slug}/congestion?at=` | Observed congestion per segment (GeoJSON) |
 | GET | `/api/cities/{slug}/predict?at=` | Congestion forecast 15 minutes ahead (GeoJSON) |
 | GET | `/api/cities/{slug}/bottlenecks?top=10` | Ranked bottlenecks |
+| GET | `/api/cities/{slug}/corridors?at=&mode=observed\|forecast` | Travel time on each main highway and direction vs free flow |
 | GET | `/api/cities/{slug}/edges/{edge_id}/timeseries?end=&hours=24` | History of one segment |
 | GET | `/api/cities/{slug}/citywide?end=&hours=24` | Lane-km-weighted citywide congestion |
 | GET | `/api/cities/{slug}/model` | Model metadata and evaluation |

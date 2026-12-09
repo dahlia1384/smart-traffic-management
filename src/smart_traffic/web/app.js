@@ -25,6 +25,11 @@ const state = {
   unit: "kph",
   thin: false,
   pending: 0,
+  geo: null,
+  corridors: [],
+  corridor: null, // "name|direction" of the highlighted highway
+  corridorEdges: null,
+  showVehicles: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -133,6 +138,10 @@ function roadWeight(p) {
 function roadStyle(f) {
   const v = valueOf(f.properties);
   const minor = !(f.properties.road_class in CLASS_WEIGHT);
+  const focus = state.corridorEdges;
+  if (focus && focus.has(f.properties.edge_id)) {
+    return { color: colorFor(v), weight: roadWeight(f.properties) + 2.5, opacity: 1, lineCap: "round", lineJoin: "round" };
+  }
   if (f.properties.edge_id === state.selected) {
     return { color: "#ffffff", weight: roadWeight(f.properties) + 3, opacity: 1, lineCap: "round", lineJoin: "round" };
   }
@@ -140,12 +149,35 @@ function roadStyle(f) {
     color: colorFor(v),
     weight: roadWeight(f.properties),
     // Quiet side streets recede; congested ones stay bright so problems stand out.
-    opacity: minor ? 0.45 + Math.min(v ?? 0, 0.6) : 0.95,
+    // Dimmed when a highway is focused, or when vehicles are shown on top.
+    opacity: (minor ? 0.45 + Math.min(v ?? 0, 0.6) : 0.95) * (focus ? 0.3 : state.showVehicles ? 0.55 : 1),
     lineCap: "round",
     lineJoin: "round",
   };
 }
 map.on("zoomend", () => { if (state.layer) state.layer.setStyle(roadStyle); });
+
+const vehicles = new VehicleLayer(map, $("map-wrap"));
+vehicles.onChange = renderVehicleLegend;
+
+function renderVehicleLegend() {
+  const counts = vehicles.counts();
+  $("vehicle-speed").textContent = `· ${TIME_SCALE}× speed`;
+  $("vehicle-types").innerHTML = Object.entries(VEHICLE_TYPES).map(([k, t]) =>
+    `<div><i style="background:${t.color};width:${Math.round(6 + t.length * 1.4)}px"></i>${t.label}<b>${counts[k].toLocaleString()}</b></div>`).join("");
+  const n = vehicles.vehicles.length;
+  $("vehicle-note").textContent = !n ? "No traffic in view at this time."
+    : vehicles.perIcon > 1.5 ? `Each icon ≈ ${Math.round(vehicles.perIcon)} vehicles` : "Each icon is one vehicle";
+}
+
+function setVehicles(on, remember = true) {
+  if (remember) state.showVehicles = on;
+  $("vehicles-btn").setAttribute("aria-pressed", String(on));
+  $("vehicle-legend").hidden = !on;
+  vehicles.setEnabled(on);
+  if (state.layer) state.layer.setStyle(roadStyle);
+}
+$("vehicles-btn").addEventListener("click", () => setVehicles(!state.showVehicles));
 
 const valueOf = (p) => (state.mode === "observed" ? p.congestion : p.predicted_congestion);
 
@@ -176,6 +208,9 @@ async function loadLayer(fit = false) {
   if (state.layer) map.removeLayer(state.layer);
   state.layer = layer.addTo(map);
   if (fit) map.fitBounds(layer.getBounds(), { padding: [30, 30] });
+  state.geo = geo;
+  vehicles.setGeoJSON(geo, state.mode === "observed" ? "observed" : "forecast");
+  loadCorridors();
 
   const values = geo.features.map((f) => valueOf(f.properties)).filter((v) => v != null);
   $("stat-congestion").textContent = pct(values.reduce((a, b) => a + b, 0) / Math.max(values.length, 1));
@@ -254,6 +289,73 @@ async function selectEdge(edgeId) {
   $("edge-meta").textContent = `${data.road_class} · ${data.lanes} lane${data.lanes > 1 ? "s" : ""} · limit ${speed(data.speed_limit_kph)}` +
     (last ? ` · now ${pct(last.congestion)}, ${speed(last.mean_speed_kph)}` : "");
   drawChart($("edge-chart"), data.points, data.points.length - 1);
+}
+
+// ------------------------------------------------------------ corridors
+const BEARING = { Northbound: 0, Eastbound: 90, Southbound: 180, Westbound: 270 };
+
+async function loadCorridors() {
+  const slug = state.city, ts = state.timestamps[state.idx];
+  const mode = state.mode === "predicted" ? "forecast" : "observed";
+  let data;
+  try {
+    data = await cityApi(`/corridors?at=${encodeURIComponent(ts)}&mode=${mode}`);
+  } catch {
+    data = { corridors: [] };
+  }
+  if (slug !== state.city || ts !== state.timestamps[state.idx]) return;
+  state.corridors = data.corridors;
+  const active = state.corridors.find((c) => `${c.name}|${c.direction}` === state.corridor);
+  state.corridorEdges = active ? new Set(active.edge_ids) : null;
+  if (!active) state.corridor = null;
+  renderCorridors();
+  if (state.layer) state.layer.setStyle(roadStyle);
+}
+
+function renderCorridors() {
+  const list = $("corridors");
+  list.innerHTML = "";
+  $("corridors-empty").hidden = state.corridors.length > 0;
+  $("corridor-note").textContent = state.mode === "predicted" ? `in ${state.horizon} min · vs free flow` : "vs free flow";
+  for (const c of state.corridors) {
+    const key = `${c.name}|${c.direction}`;
+    const severity = Math.min(Math.max((c.delay_ratio - 1) / 1.2, 0), 1);
+    const delay = c.delay_minutes >= 0.1
+      ? `<span class="delay" style="color:${colorFor(severity)}">+${c.delay_minutes.toFixed(1)} min</span>`
+      : `<span class="delay" style="color:${colorFor(0)}">free-flowing</span>`;
+    const li = document.createElement("li");
+    li.classList.toggle("active", key === state.corridor);
+    li.innerHTML = `
+      <span class="dir" title="${esc(c.direction)}">
+        <svg viewBox="0 0 24 24" style="transform:rotate(${BEARING[c.direction] ?? 0}deg)"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      </span>
+      <div class="body">
+        <div class="row"><span class="name" title="${esc(c.name)}">${esc(c.name)}</span>
+          <span class="minutes">${c.minutes.toFixed(1)}<small> min</small></span></div>
+        <div class="row sub"><span>${esc(c.direction)} · ${unitDistance(c.length_km)} · ${speed(c.mean_speed_kph)}</span>${delay}</div>
+      </div>`;
+    li.addEventListener("click", () => focusCorridor(c));
+    list.appendChild(li);
+  }
+}
+
+function unitDistance(km) {
+  return state.unit === "mph" ? `${(km / 1.609).toFixed(1)} mi` : `${km.toFixed(1)} km`;
+}
+
+function focusCorridor(c) {
+  const key = `${c.name}|${c.direction}`;
+  if (state.corridor === key) {
+    state.corridor = null;
+    state.corridorEdges = null;
+  } else {
+    state.corridor = key;
+    state.corridorEdges = new Set(c.edge_ids);
+    const [w, s, e, n] = c.bounds;
+    map.flyToBounds([[s, w], [n, e]], { padding: [60, 60], maxZoom: 16, duration: 0.8 });
+  }
+  renderCorridors();
+  if (state.layer) state.layer.setStyle(roadStyle);
 }
 
 async function loadBottlenecks() {
@@ -398,6 +500,7 @@ function renderWorld(cities) {
 function showWorld() {
   stopPlaying();
   $("city-select").value = "";
+  setVehicles(false, false);
   if (state.layer) { map.removeLayer(state.layer); state.layer = null; }
   if (state.contextLayer) { map.removeLayer(state.contextLayer); state.contextLayer = null; }
   $("city-view").hidden = true;
@@ -415,6 +518,9 @@ async function openCity(slug) {
   stopPlaying();
   state.city = slug;
   state.selected = null;
+  state.corridor = null;
+  state.corridorEdges = null;
+  vehicles.clear();
   $("city-select").value = slug;
   $("world-btn").classList.remove("active");
   map.removeLayer(state.worldLayer);
@@ -467,6 +573,7 @@ async function openCity(slug) {
   const detail = loadContext();
   await loadCitywide();
   await loadLayer(true);
+  if (state.showVehicles) setVehicles(true);
   await Promise.all([loadBottlenecks(), detail]);
   syncHash();
 }

@@ -48,6 +48,8 @@ class CityRequest:
     weekend_days: tuple[int, ...] | None = None
     slug: str | None = None
     workdir: str | None = None
+    # Display name, when the geocoding query needs extra words to find the centre.
+    name: str | None = None
     # Map detail to reuse instead of downloading it again (e.g. when rebuilding a city).
     context: dict | None = field(default=None, repr=False)
 
@@ -92,7 +94,7 @@ def build_city(req: CityRequest, progress: Progress) -> TrafficService:
     locale = CityLocale.for_location(place["lat"], place["lon"], place["country_code"], req.weekend_days)
     meta = {
         "slug": req.slug or slugify(req.query),
-        "name": req.query.split(",")[0].strip() or place["name"],
+        "name": req.name or req.query.split(",")[0].strip() or place["name"],
         "display_name": place["display_name"],
         "country": place["country"],
         "region": place.get("region", ""),

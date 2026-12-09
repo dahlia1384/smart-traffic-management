@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from .analysis.bottlenecks import find_bottlenecks
+from .analysis.corridors import Corridor, find_corridors, travel_times
 from .metrics import congestion_levels
 from .network.graph import RoadNetwork
 from .prediction.features import MEASURES, wide_matrices
@@ -57,6 +58,7 @@ class TrafficService:
         self.locale = locale or CityLocale()
         self.meta: dict[str, Any] = dict(meta or {})
         self._bottlenecks: pd.DataFrame | None = None
+        self._corridors: list[Corridor] | None = None
         self.context: dict[str, Any] | None = None  # map detail layer, set while building
         self._lock = threading.Lock()
 
@@ -95,6 +97,25 @@ class TrafficService:
                     self.network, self.matrix, top=max(top, 25), weekend_days=self.locale.weekend_days
                 )
             return self._bottlenecks.head(top)
+
+    def corridors(
+        self, at: str | pd.Timestamp | None = None, mode: str = "observed"
+    ) -> tuple[pd.Timestamp, list[dict]]:
+        """Travel times along the main highways, observed or forecast."""
+        with self._lock:
+            if self._corridors is None:
+                self._corridors = find_corridors(self.network)
+        free = self.frames["free_flow_kph"]
+        if mode == "forecast":
+            ts, pred = self.forecast(at)
+            free_now = free.loc[ts]
+            speed = free_now.reindex(pred.index) * (1 - pred["predicted_congestion"].clip(0, 0.97))
+            ts = ts + pd.Timedelta(minutes=self.predictor.horizon_minutes)
+        else:
+            ts = self.resolve_timestamp(at)
+            free_now = free.loc[ts]
+            speed = self.frames["mean_speed_kph"].loc[ts]
+        return ts, travel_times(self._corridors, speed, free_now)
 
     def edge_timeseries(self, edge_id: str, end: str | None = None, hours: float = 24) -> pd.DataFrame:
         if edge_id not in self.matrix.columns:

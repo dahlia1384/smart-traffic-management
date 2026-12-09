@@ -74,3 +74,23 @@ def test_validation(client):
 
 def test_dashboard_served(client):
     assert "Smart Traffic" in client.get("/").text
+
+
+def test_corridor_travel_times(client):
+    for mode in ("observed", "forecast"):
+        body = client.get(f"/api/cities/demo/corridors?mode={mode}").json()
+        assert body["mode"] == mode
+        items = body["corridors"]
+        assert items, "the demo grid has named primary roads"
+        for c in items:
+            assert c["direction"] in {"Northbound", "Eastbound", "Southbound", "Westbound"}
+            assert c["minutes"] >= c["free_flow_minutes"] * 0.95
+            assert c["length_km"] > 0.5 and c["edge_ids"]
+    # A road gets one corridor per direction.
+    names = {(c["name"], c["direction"]) for c in items}
+    assert len(names) == len(items)
+
+
+def test_forecast_carries_current_flow(client):
+    props = client.get("/api/cities/demo/predict").json()["features"][0]["properties"]
+    assert {"predicted_congestion", "flow_vph", "free_flow_kph"} <= props.keys()

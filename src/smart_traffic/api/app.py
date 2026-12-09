@@ -150,6 +150,9 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
             ts, values = s.forecast(at)
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        # Current flow and free-flow speed, so clients can scale traffic volume with the forecast.
+        _, now = s.snapshot(ts)
+        values = values.join(now[["flow_vph", "free_flow_kph"]], how="left")
         geo = s.network.to_geojson(values)
         geo["timestamp"] = ts.isoformat()
         geo["target_timestamp"] = (ts + pd.Timedelta(minutes=s.predictor.horizon_minutes)).isoformat()
@@ -160,6 +163,19 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
     def bottlenecks(s: TrafficService = Depends(city), top: int = Query(10, ge=1, le=100)) -> list[dict[str, Any]]:
         """Road segments ranked by bottleneck score."""
         return records(s.bottlenecks(top).reset_index())
+
+    @r.get("/corridors", tags=["traffic"])
+    def corridors(
+        s: TrafficService = Depends(city),
+        at: str | None = Query(None, description="Local ISO time; default latest"),
+        mode: Literal["observed", "forecast"] = "observed",
+    ) -> dict[str, Any]:
+        """Travel time along each main highway and direction, against free-flow time."""
+        try:
+            ts, items = s.corridors(at, mode)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return {"timestamp": ts.isoformat(), "mode": mode, "corridors": items}
 
     @r.get("/edges/{edge_id:path}/timeseries", tags=["traffic"])
     def edge_timeseries(

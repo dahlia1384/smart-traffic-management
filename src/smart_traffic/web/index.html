@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Traffic Management</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>Smart Traffic</h1>
+      <p id="network-name" class="muted">Loading…</p>
+    </header>
+
+    <section class="stats">
+      <div><span id="stat-congestion">–</span><label>Mean congestion</label></div>
+      <div><span id="stat-severe">–</span><label>Severe segments</label></div>
+      <div><span id="stat-mae">–</span><label>Forecast MAE</label></div>
+    </section>
+
+    <section>
+      <div class="mode" role="group" aria-label="View">
+        <button id="mode-observed" class="active">Observed</button>
+        <button id="mode-predicted">Forecast <span id="horizon-label"></span></button>
+      </div>
+      <div class="time">
+        <button id="play" aria-label="Play">▶</button>
+        <input id="slider" type="range" min="0" max="0" value="0" aria-label="Time" />
+      </div>
+      <p id="time-label" class="time-label">–</p>
+    </section>
+
+    <section>
+      <h2>Citywide congestion <span class="muted">(24 h)</span></h2>
+      <canvas id="citywide" height="90"></canvas>
+    </section>
+
+    <section id="edge-section" hidden>
+      <h2 id="edge-name">Segment</h2>
+      <p id="edge-meta" class="muted"></p>
+      <canvas id="edge-chart" height="90"></canvas>
+    </section>
+
+    <section class="grow">
+      <h2>Top bottlenecks</h2>
+      <ol id="bottlenecks"></ol>
+    </section>
+
+    <footer class="legend">
+      <span><i style="background:#22c55e"></i>Free</span>
+      <span><i style="background:#facc15"></i>Moderate</span>
+      <span><i style="background:#f97316"></i>Heavy</span>
+      <span><i style="background:#dc2626"></i>Severe</span>
+      <a href="/docs" target="_blank">API docs</a>
+    </footer>
+  </aside>
+  <main id="map"></main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

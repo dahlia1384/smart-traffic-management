@@ -8,16 +8,22 @@ def g(*pts):
 
 
 SQUARE = g((0, 0), (0.001, 0), (0.001, 0.001), (0, 0.001), (0, 0))
-DATA = {"elements": [
-    {"type": "way", "tags": {"highway": "residential"}, "geometry": g((0, 0), (0.0005, 0.00001), (0.001, 0))},
-    {"type": "way", "tags": {"leisure": "park"}, "geometry": SQUARE},
-    {"type": "way", "tags": {"natural": "water"}, "geometry": g((0, 0), (0.001, 0))},  # open: not an area
-    {"type": "relation", "tags": {"natural": "water"}, "members": [
-        {"type": "way", "role": "outer", "geometry": g((1, 1), (1.001, 1), (1.001, 1.001))},
-        {"type": "way", "role": "outer", "geometry": g((1, 1), (1, 1.001), (1.001, 1.001))},
-    ]},
-    {"type": "way", "tags": {"building": "yes"}, "geometry": SQUARE},  # ignored
-]}
+DATA = {
+    "elements": [
+        {"type": "way", "tags": {"highway": "residential"}, "geometry": g((0, 0), (0.0005, 0.00001), (0.001, 0))},
+        {"type": "way", "tags": {"leisure": "park"}, "geometry": SQUARE},
+        {"type": "way", "tags": {"natural": "water"}, "geometry": g((0, 0), (0.001, 0))},  # open: not an area
+        {
+            "type": "relation",
+            "tags": {"natural": "water"},
+            "members": [
+                {"type": "way", "role": "outer", "geometry": g((1, 1), (1.001, 1), (1.001, 1.001))},
+                {"type": "way", "role": "outer", "geometry": g((1, 1), (1, 1.001), (1.001, 1.001))},
+            ],
+        },
+        {"type": "way", "tags": {"building": "yes"}, "geometry": SQUARE},  # ignored
+    ]
+}
 
 
 def test_simplify_keeps_closed_rings():

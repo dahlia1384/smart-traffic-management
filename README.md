@@ -73,7 +73,7 @@ Python · OpenStreetMap · SUMO · scikit-learn · FastAPI · Leaflet
 - Speeds are shown in **km/h or mph** depending on the country.
 - **Shareable links**: the address keeps the city, view and time, e.g. `/#city=tokyo-japan&mode=forecast&t=2026-01-09T17:30:00`.
 
-> The screenshots were taken offline, so the street-map tiles and place labels are missing; everything you see is the project's own map detail layer. In a browser, a dark labelled street map sits underneath as well.
+> The basemap is Esri's dark gray canvas, which needs no API key. The project's own detail layer (streets, water, parks, rail) is drawn on top of it, and place labels sit above the traffic.
 
 ## Quick start
 
@@ -312,7 +312,9 @@ smart-traffic train --city SLUG [--horizon STEPS]
 smart-traffic serve [--host H] [--port P] [--reload]
 ```
 
-**SUMO engine:** install SUMO (`pip install -e ".[sumo]"` installs the `eclipse-sumo` wheels, or use a system install with `SUMO_HOME`), then run `smart-traffic city add "Monaco" --engine sumo --radius 1500`.
+**SUMO engine:** install SUMO (`pip install -e ".[sumo]"` installs the `eclipse-sumo` wheels and `pyproj`, or use a system install with `SUMO_HOME`), then run `smart-traffic city add "Monaco" --engine sumo --radius 1000 --days 2`. SUMO is driven by the same hourly weekday/weekend demand curve as the built-in model, for the number of days you ask for. Microsimulation is much slower than the built-in model: two days of a 1 km radius in Monaco take about half an hour.
+
+**Overpass etiquette:** the public Overpass servers are shared and rate-limited, and they ban clients that send too much. Building dozens of cities in one go is enough to get banned. The client skips any server that refuses it and moves to the next one in `SMART_TRAFFIC_OVERPASS_URL`. For bulk builds, run your own Overpass instance or use a commercial one.
 
 ## Configuration
 
@@ -356,4 +358,4 @@ make figures    # regenerate every figure in this README from data/cities
 
 ## Acknowledgements
 
-Road data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the ODbL. Geocoding by [Nominatim](https://nominatim.org/), road queries by the [Overpass API](https://overpass-api.de/), basemap by [CARTO](https://carto.com/attributions). Microsimulation by [Eclipse SUMO](https://eclipse.dev/sumo/).
+Road data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the ODbL. Geocoding by [Nominatim](https://nominatim.org/), road queries by the [Overpass API](https://overpass-api.de/), basemap by [Esri](https://www.esri.com/) (World Dark Gray Canvas). Microsimulation by [Eclipse SUMO](https://eclipse.dev/sumo/).

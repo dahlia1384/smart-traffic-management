@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .regional import CityLocale, first_workday_morning
+from .regional import CityLocale, default_start
 from .service import META_FILE, TrafficService
 
 log = logging.getLogger(__name__)
@@ -91,10 +91,18 @@ def build_city(req: CityRequest, progress: Progress) -> TrafficService:
         dlat = req.radius_m / 111_320
         dlon = dlat / max(0.1, abs(math.cos(math.radians(place["lat"]))))
         bbox = (place["lat"] - dlat, place["lon"] - dlon, place["lat"] + dlat, place["lon"] + dlon)
-        progress("simulating", "Running SUMO (download, netconvert, routes, TraCI)", 0.3)
-        start = first_workday_morning(locale.weekend_days).strftime("%Y-%m-%d %H:%M")
+        import pandas as pd
+
+        from .simulation.synthetic import demand_profile
+
+        progress("simulating", f"Running SUMO for {req.days} days (download, netconvert, routes, TraCI)", 0.3)
+        start = default_start(req.days, locale.weekend_days)
+        # Same weekday/weekend demand curve as the built-in model, sampled at the middle of each hour.
+        hours = pd.date_range(start, periods=24 * req.days, freq="h") + pd.Timedelta(minutes=30)
+        hourly = [round(float(x), 3) for x in demand_profile(hours, locale.weekend_days)]
         workdir = Path(req.workdir) if req.workdir else Path("sumo-runs") / meta["slug"]
-        network, obs = run_pipeline(bbox, workdir, start=start)
+        network, obs = run_pipeline(bbox, workdir, hourly_demand=hourly, start=start.strftime("%Y-%m-%d %H:%M"))
+        network.name = place["name"]
         service = TrafficService(network, obs, source="osm+sumo", locale=locale, meta=meta)
     else:
         from .simulation.synthetic import generate_observations
@@ -292,7 +300,11 @@ class CityRegistry:
             return
         log.info("Creating the synthetic demo city")
         service = TrafficService.bootstrap_synthetic(
-            meta={"name": "Demo grid", "display_name": "Synthetic demo city (Vancouver, Canada)",
-                  "country": "Canada", "center": [49.2827, -123.1207]}
+            meta={
+                "name": "Demo grid",
+                "display_name": "Synthetic demo city (Vancouver, Canada)",
+                "country": "Canada",
+                "center": [49.2827, -123.1207],
+            }
         )
         self.put(DEMO_SLUG, service)

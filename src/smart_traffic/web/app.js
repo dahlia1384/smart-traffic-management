@@ -73,12 +73,18 @@ const map = L.map("map", { zoomControl: false, preferCanvas: true, worldCopyJump
 L.control.zoom({ position: "topleft" }).addTo(map);
 map.createPane("labels").classList.add("leaflet-labels-pane");
 map.getPane("labels").style.zIndex = 450;
-const CARTO = "https://{s}.basemap.cartocdn.com";
-L.tileLayer(`${CARTO}/dark_nolabels/{z}/{x}/{y}{r}.png`, {
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+// Esri's dark gray canvas: keyless, with a separate label layer drawn above the traffic.
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas";
+L.tileLayer(`${ESRI}/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+  attribution: 'Basemap &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   maxZoom: 20,
+  maxNativeZoom: 16,
 }).addTo(map);
-L.tileLayer(`${CARTO}/dark_only_labels/{z}/{x}/{y}{r}.png`, { pane: "labels", maxZoom: 20 }).addTo(map);
+L.tileLayer(`${ESRI}/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+  pane: "labels",
+  maxZoom: 20,
+  maxNativeZoom: 16,
+}).addTo(map);
 map.setView([20, 10], 2);
 
 // Map detail (streets, water, parks, rail) sits above the basemap and below traffic.

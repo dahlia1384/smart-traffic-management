@@ -29,9 +29,17 @@ def cmd_demo(args: argparse.Namespace) -> None:
     from .service import TrafficService
 
     service = TrafficService.bootstrap_synthetic(
-        rows=args.rows, cols=args.cols, days=args.days, horizon_steps=args.horizon, seed=args.seed,
-        meta={"name": "Demo grid", "display_name": "Synthetic demo city (Vancouver, Canada)",
-              "country": "Canada", "center": [49.2827, -123.1207]},
+        rows=args.rows,
+        cols=args.cols,
+        days=args.days,
+        horizon_steps=args.horizon,
+        seed=args.seed,
+        meta={
+            "name": "Demo grid",
+            "display_name": "Synthetic demo city (Vancouver, Canada)",
+            "country": "Canada",
+            "center": [49.2827, -123.1207],
+        },
     )
     _registry(args).put(DEMO_SLUG, service)
     _report(service)
@@ -62,12 +70,14 @@ def cmd_city_add(args: argparse.Namespace) -> None:
 def cmd_city_list(args: argparse.Namespace) -> None:
     cities = _registry(args).list()
     if not cities:
-        print("No cities yet. Try: smart-traffic demo  or  smart-traffic city add \"Lisbon, Portugal\"")
+        print('No cities yet. Try: smart-traffic demo  or  smart-traffic city add "Lisbon, Portugal"')
     for c in cities:
         cong = c.get("latest_mean_congestion")
-        print(f"{c['slug']:<28} {c['name']:<24} {c.get('country') or '':<18} "
-              f"{c.get('edges') or 0:>6} segments  {c.get('timezone') or '':<22} "
-              f"{'' if cong is None else f'{cong:.0%} congested'}")
+        print(
+            f"{c['slug']:<28} {c['name']:<24} {c.get('country') or '':<18} "
+            f"{c.get('edges') or 0:>6} segments  {c.get('timezone') or '':<22} "
+            f"{'' if cong is None else f'{cong:.0%} congested'}"
+        )
 
 
 def cmd_city_remove(args: argparse.Namespace) -> None:
@@ -77,8 +87,11 @@ def cmd_city_remove(args: argparse.Namespace) -> None:
 
 def cmd_city_detail(args: argparse.Namespace) -> None:
     registry = _registry(args)
-    slugs = [c["slug"] for c in registry.list() if c["state"] == "ready" and c["slug"] != "demo"] \
-        if args.all else args.slugs
+    slugs = (
+        [c["slug"] for c in registry.list() if c["state"] == "ready" and c["slug"] != "demo"]
+        if args.all
+        else args.slugs
+    )
     for slug in slugs:
         ctx = registry.add_context(slug)
         counts = ", ".join(f"{len(f['geometry']['coordinates'])} {f['properties']['kind']}" for f in ctx["features"])
@@ -107,9 +120,11 @@ def _report(service) -> None:
     loc = service.locale
     weekend = "/".join(DAY_NAMES[d] for d in loc.weekend_days)
     print(f"{service.meta.get('display_name') or service.network.name}")
-    print(f"  {len(service.network):,} road segments · {service.matrix.size:,} measurements · "
-          f"tz {loc.timezone} · weekend {weekend}"
-          f" · drives on the {loc.driving_side} · {loc.speed_unit}")
+    print(
+        f"  {len(service.network):,} road segments · {service.matrix.size:,} measurements · "
+        f"tz {loc.timezone} · weekend {weekend}"
+        f" · drives on the {loc.driving_side} · {loc.speed_unit}"
+    )
     if service.predictor:
         m = service.predictor.metrics
         print(
@@ -124,8 +139,9 @@ def _report(service) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
-    parser = argparse.ArgumentParser(prog="smart-traffic", description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        prog="smart-traffic", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--data-dir", default=str(settings.data_dir), help="where cities are stored")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -142,8 +158,12 @@ def main(argv: list[str] | None = None) -> None:
     p = city.add_parser("add", help="build any city from OpenStreetMap")
     p.add_argument("query", help='a place name, e.g. "São Paulo, Brazil"')
     p.add_argument("--radius", type=float, default=3000, help="metres around the city centre (default 3000)")
-    p.add_argument("--level", choices=["major", "drive", "all"], default="drive",
-                   help="major = motorway..secondary, drive = + tertiary, all = + residential")
+    p.add_argument(
+        "--level",
+        choices=["major", "drive", "all"],
+        default="drive",
+        help="major = motorway..secondary, drive = + tertiary, all = + residential",
+    )
     p.add_argument("--days", type=int, default=7, help="days of traffic to simulate")
     p.add_argument("--engine", choices=["synthetic", "sumo"], default="synthetic")
     p.add_argument("--weekend", help="override the local weekend, e.g. fri,sat")

@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sumo = ["eclipse-sumo>=1.19", "traci>=1.19", "sumolib>=1.19"]
+sumo = ["eclipse-sumo>=1.19", "traci>=1.19", "sumolib>=1.19", "pyproj>=3.6"]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.4"]
 figures = ["matplotlib>=3.8"]
 
@@ -38,6 +38,8 @@ smart_traffic = ["web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Third-party: Starlette nags about httpx inside its own test client.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`"]
 
 [tool.ruff]
 line-length = 120

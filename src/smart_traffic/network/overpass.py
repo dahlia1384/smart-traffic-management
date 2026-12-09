@@ -13,6 +13,7 @@ to identify your deployment, and don't hammer the public endpoints.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -39,7 +40,8 @@ _MAJOR = ["motorway", "trunk", "primary", "secondary"]
 ROAD_LEVELS: dict[str, list[str]] = {
     "major": _MAJOR + [f"{c}_link" for c in _MAJOR],
     "drive": _MAJOR + ["tertiary"] + [f"{c}_link" for c in _MAJOR + ["tertiary"]],
-    "all": _MAJOR + ["tertiary", "unclassified", "residential", "living_street"]
+    "all": _MAJOR
+    + ["tertiary", "unclassified", "residential", "living_street"]
     + [f"{c}_link" for c in _MAJOR + ["tertiary"]],
 }
 
@@ -68,8 +70,12 @@ def geocode(query: str, timeout: int = 20) -> dict[str, Any]:
     s, n, w, e = (float(x) for x in r["boundingbox"])
     address = r.get("address", {})
     name = (
-        address.get("city") or address.get("town") or address.get("municipality")
-        or address.get("state") or r.get("name") or query
+        address.get("city")
+        or address.get("town")
+        or address.get("municipality")
+        or address.get("state")
+        or r.get("name")
+        or query
     )
     return {
         "name": name,
@@ -96,20 +102,67 @@ def fetch_roads(lat: float, lon: float, radius_m: float = 3000, level: str = "dr
     return overpass(query, timeout)
 
 
-def overpass(query: str, timeout: int = 180) -> dict:
-    """POST a query to Overpass, retrying across mirrors on rate limits and errors."""
-    last_error: Exception | None = None
+class OverpassError(RuntimeError):
+    pass
+
+
+# Mirrors that refused us for good (403 or an explicit ban) are skipped for the rest of the process.
+_BLOCKED: set[str] = set()
+
+
+def _refusal(resp: requests.Response) -> str | None:
+    """Return why a mirror refused the query, or ``None`` if the body looks like real data."""
+    head = resp.content[:600].decode("utf-8", "replace").strip()
+    if resp.status_code == 403 or "banned" in head.lower():
+        return "blocked"
+    if head.startswith("{") and '"error"' in head:
+        return "error"
+    if "runtime error" in head.lower() or head.lower().startswith(("<!doctype html", "<html")):
+        return "error"
+    return None
+
+
+def overpass_raw(query: str, timeout: int = 180) -> bytes:
+    """POST a query to Overpass and return the raw body, retrying across mirrors.
+
+    Rate limits and server errors are retried with back-off. A mirror that bans or
+    forbids this client is dropped for the rest of the run instead of being retried.
+    Error documents that come back with status 200 are treated as failures, never as data.
+    """
+    last_error = "no Overpass mirrors configured"
     for attempt, url in enumerate(OVERPASS_URLS * 3):
+        if url in _BLOCKED:
+            continue
         try:
             resp = requests.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=timeout + 30)
-            if resp.status_code in (429, 502, 503, 504):
-                raise requests.HTTPError(f"{url} returned {resp.status_code}")
-            resp.raise_for_status()
-            return resp.json()
-        except (requests.RequestException, ValueError) as exc:
-            last_error = exc
-            time.sleep(min(3 + 4 * attempt, 20))
-    raise RuntimeError(f"Overpass request failed: {last_error}")
+        except requests.RequestException as exc:
+            last_error = f"{url}: {exc}"
+        else:
+            reason = _refusal(resp)
+            if reason == "blocked":
+                _BLOCKED.add(url)
+                last_error = f"{url} refused this client ({resp.status_code}): {resp.text[:160]}"
+                continue
+            if reason is None and resp.ok:
+                return resp.content
+            last_error = f"{url} returned {resp.status_code}: {resp.text[:160]}"
+        if len(_BLOCKED) == len(set(OVERPASS_URLS)):
+            break
+        time.sleep(min(3 + 4 * attempt, 20))
+    if _BLOCKED and len(_BLOCKED) == len(set(OVERPASS_URLS)):
+        last_error += " — every Overpass mirror refused this client; set SMART_TRAFFIC_OVERPASS_URL to another server"
+    raise OverpassError(f"Overpass request failed: {last_error}")
+
+
+def overpass(query: str, timeout: int = 180) -> dict:
+    """Run a JSON Overpass query (see :func:`overpass_raw`)."""
+    try:
+        data = json.loads(overpass_raw(query, timeout))
+    except ValueError as exc:
+        raise OverpassError(f"Overpass returned invalid JSON: {exc}") from exc
+    if "elements" not in data:
+        raise OverpassError(f"Overpass returned no elements: {str(data)[:160]}")
+    return data
 
 
 # ------------------------------------------------------------- graph building

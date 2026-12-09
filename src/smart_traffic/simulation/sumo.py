@@ -21,14 +21,13 @@ from pathlib import Path
 import networkx as nx
 import numpy as np
 import pandas as pd
-import requests
 
 from ..metrics import congestion_index
 from ..network.graph import RoadNetwork
+from ..network.overpass import OverpassError, overpass_raw
 
 log = logging.getLogger(__name__)
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
 # Relative demand per hour, used to vary the trip-generation period over the day.
 DEFAULT_HOURLY_DEMAND = [0.6, 1.0, 0.8, 0.7, 0.9, 1.0]
@@ -54,8 +53,7 @@ def sumo_binary(name: str = "sumo") -> str:
     if home and (home / "bin" / name).exists():
         return str(home / "bin" / name)
     raise RuntimeError(
-        f"Could not find the SUMO tool '{name}'. Install SUMO and set SUMO_HOME, "
-        'or run: pip install -e ".[sumo]"'
+        f"Could not find the SUMO tool '{name}'. Install SUMO and set SUMO_HOME, or run: pip install -e \".[sumo]\""
     )
 
 
@@ -78,10 +76,11 @@ def download_osm(bbox: tuple[float, float, float, float], out: str | Path, timeo
     """Download raw OSM XML for ``bbox = (south, west, north, east)`` from Overpass."""
     s, w, n, e = bbox
     query = f'[out:xml][timeout:{timeout}];(way["highway"]({s},{w},{n},{e}););(._;>;);out body;'
-    resp = requests.post(OVERPASS_URL, data={"data": query}, timeout=timeout + 30)
-    resp.raise_for_status()
+    body = overpass_raw(query, timeout)
+    if b"<osm" not in body[:400]:
+        raise OverpassError(f"Overpass did not return OSM XML: {body[:160]!r}")
     out = Path(out)
-    out.write_bytes(resp.content)
+    out.write_bytes(body)
     return out
 
 
@@ -90,15 +89,19 @@ def build_sumo_network(osm_file: str | Path, net_file: str | Path) -> Path:
     _run(
         [
             sumo_binary("netconvert"),
-            "--osm-files", osm_file,
-            "--output-file", net_file,
+            "--osm-files",
+            osm_file,
+            "--output-file",
+            net_file,
             "--geometry.remove",
             "--ramps.guess",
             "--junctions.join",
             "--tls.guess-signals",
             "--tls.discard-simple",
-            "--remove-edges.by-vclass", "pedestrian,bicycle,rail,tram,bus",
-            "--keep-edges.by-vclass", "passenger",
+            "--remove-edges.by-vclass",
+            "pedestrian,bicycle,rail,tram,bus",
+            "--keep-edges.by-vclass",
+            "passenger",
             "--no-warnings",
         ]
     )
@@ -127,17 +130,28 @@ def generate_routes(
         route_file = out_dir / f"demand_h{hour:02d}.rou.xml"
         _run(
             [
-                sys.executable, script,
-                "-n", net_file,
-                "-r", route_file,
-                "-o", out_dir / f"trips_h{hour:02d}.xml",
-                "--begin", hour * 3600,
-                "--end", (hour + 1) * 3600,
-                "--period", base_period_s / max(demand, 0.05),
-                "--prefix", f"h{hour:02d}_",
-                "--fringe-factor", 5,
-                "--min-distance", 300,
-                "--seed", seed + hour,
+                sys.executable,
+                script,
+                "-n",
+                net_file,
+                "-r",
+                route_file,
+                "-o",
+                out_dir / f"trips_h{hour:02d}.xml",
+                "--begin",
+                hour * 3600,
+                "--end",
+                (hour + 1) * 3600,
+                "--period",
+                base_period_s / max(demand, 0.05),
+                "--prefix",
+                f"h{hour:02d}_",
+                "--fringe-factor",
+                5,
+                "--min-distance",
+                300,
+                "--seed",
+                seed + hour,
                 "--validate",
             ]
         )
@@ -198,11 +212,16 @@ def run_simulation(
 
     cmd = [
         sumo_binary("sumo-gui" if gui else "sumo"),
-        "-n", str(net_file),
-        "-r", ",".join(map(str, route_files)),
-        "--no-step-log", "true",
-        "--no-warnings", "true",
-        "--time-to-teleport", "300",
+        "-n",
+        str(net_file),
+        "-r",
+        ",".join(map(str, route_files)),
+        "--no-step-log",
+        "true",
+        "--no-warnings",
+        "true",
+        "--time-to-teleport",
+        "300",
         *extra_args,
     ]
     traci.start(cmd)
@@ -273,9 +292,8 @@ def run_pipeline(
     workdir.mkdir(parents=True, exist_ok=True)
     osm_file = download_osm(bbox, workdir / "map.osm.xml")
     net_file = build_sumo_network(osm_file, workdir / "map.net.xml")
+    network = load_sumo_network(net_file)  # before simulating, so a projection problem fails fast
     routes = generate_routes(net_file, workdir, hourly_demand)
-    observations = run_simulation(net_file, routes, start=start, interval_s=interval_s,
-                                  end_s=len(hourly_demand) * 3600)
-    network = load_sumo_network(net_file)
+    observations = run_simulation(net_file, routes, start=start, interval_s=interval_s, end_s=len(hourly_demand) * 3600)
     observations = observations[observations["edge_id"].isin(network.edge_ids)].reset_index(drop=True)
     return network, observations

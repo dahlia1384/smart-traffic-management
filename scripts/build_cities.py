@@ -102,8 +102,11 @@ def main() -> None:
             if job.state == "ready":
                 s = registry.get(job.slug)
                 m = s.predictor.metrics
-                print(f"✓ {job.slug}: {len(s.network):,} segments · {s.locale.timezone} · "
-                      f"MAE {m['mae']:.3f} vs {m['persistence_mae']:.3f}", flush=True)
+                print(
+                    f"✓ {job.slug}: {len(s.network):,} segments · {s.locale.timezone} · "
+                    f"MAE {m['mae']:.3f} vs {m['persistence_mae']:.3f}",
+                    flush=True,
+                )
                 break
             print(f"✗ {job.slug} attempt {attempt}: {job.error}", flush=True)
             time.sleep(args.pause * 3)

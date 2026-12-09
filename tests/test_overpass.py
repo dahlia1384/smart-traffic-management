@@ -40,3 +40,70 @@ def test_driving_side_offsets_point_opposite_ways():
     left = network_from_overpass(DATA, driving_side="left", offset_m=5)
     # eastbound 1->2: right-hand traffic shifts it south, left-hand shifts it north
     assert right.graph.edges[1, 2]["geometry"][0][1] < 0 < left.graph.edges[1, 2]["geometry"][0][1]
+
+
+class _Resp:
+    def __init__(self, status, body):
+        self.status_code, self.content = status, body.encode()
+        self.text, self.ok = body, status < 400
+
+
+def _fake_post(responses, calls):
+    def post(url, **_):
+        calls.append(url)
+        return responses[url]
+
+    return post
+
+
+def test_overpass_skips_banned_mirror_and_rejects_error_bodies(monkeypatch):
+    from smart_traffic.network import overpass as op
+
+    banned, good = "https://banned.example/api", "https://good.example/api"
+    calls: list[str] = []
+    monkeypatch.setattr(op, "OVERPASS_URLS", [banned, good])
+    monkeypatch.setattr(op, "_BLOCKED", set())
+    monkeypatch.setattr(op.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        op.requests,
+        "post",
+        _fake_post(
+            {
+                banned: _Resp(200, '{"error": "You are permanently banned"}'),
+                good: _Resp(200, '{"elements": []}'),
+            },
+            calls,
+        ),
+    )
+    assert op.overpass("q") == {"elements": []}
+    assert op.overpass("q") == {"elements": []}
+    assert calls.count(banned) == 1  # never retried once it refused us
+
+
+def test_overpass_raises_when_every_mirror_refuses(monkeypatch):
+    import pytest
+
+    from smart_traffic.network import overpass as op
+
+    url = "https://only.example/api"
+    monkeypatch.setattr(op, "OVERPASS_URLS", [url])
+    monkeypatch.setattr(op, "_BLOCKED", set())
+    monkeypatch.setattr(op.time, "sleep", lambda s: None)
+    monkeypatch.setattr(op.requests, "post", _fake_post({url: _Resp(403, "Forbidden")}, []))
+    with pytest.raises(op.OverpassError, match="refused this client"):
+        op.overpass("q")
+
+
+def test_overpass_treats_runtime_error_as_failure(monkeypatch):
+    import pytest
+
+    from smart_traffic.network import overpass as op
+
+    url = "https://busy.example/api"
+    monkeypatch.setattr(op, "OVERPASS_URLS", [url])
+    monkeypatch.setattr(op, "_BLOCKED", set())
+    monkeypatch.setattr(op.time, "sleep", lambda s: None)
+    body = '<?xml version="1.0"?><osm><remark> runtime error: Query timed out </remark></osm>'
+    monkeypatch.setattr(op.requests, "post", _fake_post({url: _Resp(200, body)}, []))
+    with pytest.raises(op.OverpassError):
+        op.overpass_raw("q")

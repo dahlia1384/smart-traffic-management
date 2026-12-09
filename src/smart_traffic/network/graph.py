@@ -105,9 +105,7 @@ class RoadNetwork:
     def __init__(self, graph: nx.DiGraph, name: str = "network"):
         self.graph = graph
         self.name = name
-        self._edge_index: dict[str, tuple[Any, Any]] = {
-            d["edge_id"]: (u, v) for u, v, d in graph.edges(data=True)
-        }
+        self._edge_index: dict[str, tuple[Any, Any]] = {d["edge_id"]: (u, v) for u, v, d in graph.edges(data=True)}
         self._centrality: pd.Series | None = None
         self._neighbor_cache: dict[int, tuple[sparse.csr_matrix, sparse.csr_matrix]] = {}
         self._table: pd.DataFrame | None = None
@@ -134,10 +132,14 @@ class RoadNetwork:
             for u, v, d in self.graph.edges(data=True):
                 info = road_class_info(d.get("road_class"))
                 geom = d["geometry"]
-                mid = geom[len(geom) // 2] if len(geom) > 2 else [
-                    (geom[0][0] + geom[-1][0]) / 2,
-                    (geom[0][1] + geom[-1][1]) / 2,
-                ]
+                mid = (
+                    geom[len(geom) // 2]
+                    if len(geom) > 2
+                    else [
+                        (geom[0][0] + geom[-1][0]) / 2,
+                        (geom[0][1] + geom[-1][1]) / 2,
+                    ]
+                )
                 rows.append(
                     {
                         "edge_id": d["edge_id"],

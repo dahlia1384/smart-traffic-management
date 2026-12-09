@@ -13,8 +13,12 @@ def fake_builder(req: CityRequest, progress):
         raise ValueError("No place found")
     net = build_grid_network(rows=4, cols=4, seed=3, driving_side="left")
     locale = CityLocale(country_code="jp", timezone="Asia/Tokyo", driving_side="left")
-    s = TrafficService(net, generate_observations(net, days=4, seed=3), locale=locale,
-                       meta={"name": req.query, "country": "Japan", "center": [35.68, 139.69]})
+    s = TrafficService(
+        net,
+        generate_observations(net, days=4, seed=3),
+        locale=locale,
+        meta={"name": req.query, "country": "Japan", "center": [35.68, 139.69]},
+    )
     s.retrain()
     return s
 

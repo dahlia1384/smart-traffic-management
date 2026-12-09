@@ -37,30 +37,41 @@ BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, INK2, GRID, REF = "#191919", "#666666", "#e6e6e6", "#9a9a9a"
 DARK_BG, DARK_INK, DARK_INK2 = "#0a0c11", "#e9ecf2", "#8790a3"
 
-plt.rcParams.update({
-    # Fallbacks so Japanese, Korean, Chinese and Arabic-script street names render.
-    "font.family": [f for f in ("DejaVu Sans", "Hiragino Sans", "Apple SD Gothic Neo", "Hiragino Sans GB",
-                                "Arial Unicode MS", "Noto Sans CJK JP")
-                    if f == "DejaVu Sans" or any(e.name == f for e in font_manager.fontManager.ttflist)],
-    "font.size": 11,
-    "axes.edgecolor": GRID,
-    "axes.labelcolor": INK2,
-    "axes.titlecolor": INK,
-    "axes.titleweight": "bold",
-    "axes.titlesize": 12,
-    "axes.titlelocation": "left",
-    "xtick.color": INK2,
-    "ytick.color": INK2,
-    "axes.grid": True,
-    "grid.color": GRID,
-    "grid.linewidth": 0.8,
-    "axes.spines.top": False,
-    "axes.spines.right": False,
-    "axes.spines.left": False,
-    "legend.frameon": False,
-    "savefig.dpi": 200,
-    "savefig.bbox": "tight",
-})
+plt.rcParams.update(
+    {
+        # Fallbacks so Japanese, Korean, Chinese and Arabic-script street names render.
+        "font.family": [
+            f
+            for f in (
+                "DejaVu Sans",
+                "Hiragino Sans",
+                "Apple SD Gothic Neo",
+                "Hiragino Sans GB",
+                "Arial Unicode MS",
+                "Noto Sans CJK JP",
+            )
+            if f == "DejaVu Sans" or any(e.name == f for e in font_manager.fontManager.ttflist)
+        ],
+        "font.size": 11,
+        "axes.edgecolor": GRID,
+        "axes.labelcolor": INK2,
+        "axes.titlecolor": INK,
+        "axes.titleweight": "bold",
+        "axes.titlesize": 12,
+        "axes.titlelocation": "left",
+        "xtick.color": INK2,
+        "ytick.color": INK2,
+        "axes.grid": True,
+        "grid.color": GRID,
+        "grid.linewidth": 0.8,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.spines.left": False,
+        "legend.frameon": False,
+        "savefig.dpi": 200,
+        "savefig.bbox": "tight",
+    }
+)
 
 
 def load_cities(data_dir: Path) -> dict[str, TrafficService]:
@@ -108,9 +119,15 @@ def draw_context(ax, s: TrafficService, scale: float = 1.0) -> None:
             rings = [poly[0] for poly in geom["coordinates"]]
             ax.add_collection(PolyCollection(rings, facecolors=style["facecolor"], edgecolors="none", zorder=0))
         else:
-            ax.add_collection(LineCollection(geom["coordinates"], colors=style["color"],
-                                             linewidths=style["lw"] * scale, linestyles=style.get("ls", "solid"),
-                                             zorder=1))
+            ax.add_collection(
+                LineCollection(
+                    geom["coordinates"],
+                    colors=style["color"],
+                    linewidths=style["lw"] * scale,
+                    linestyles=style.get("ls", "solid"),
+                    zorder=1,
+                )
+            )
 
 
 def draw_network(ax, s: TrafficService, values: pd.Series, lw_scale: float = 1.0) -> None:
@@ -147,15 +164,28 @@ def fig_city_grid(cities: dict[str, TrafficService], out: Path, slugs: list[str]
         draw_network(ax, s, s.frames["congestion"].loc[ts], lw_scale=0.9 if len(s.network) > 2500 else 1.2)
         country = s.meta.get("country") or ""
         ax.set_title(label(s), color=DARK_INK, fontsize=14, loc="left", pad=22)
-        ax.text(0, 1.01, f"{country} · {DAY_NAMES[ts.day_of_week].title()} {ts:%H:%M} local · "
-                f"{len(s.network):,} segments", transform=ax.transAxes, color=DARK_INK2, fontsize=9.5, va="bottom")
+        ax.text(
+            0,
+            1.01,
+            f"{country} · {DAY_NAMES[ts.day_of_week].title()} {ts:%H:%M} local · {len(s.network):,} segments",
+            transform=ax.transAxes,
+            color=DARK_INK2,
+            fontsize=9.5,
+            va="bottom",
+        )
     cax = fig.add_axes([0.35, 0.02, 0.3, 0.012])
     cb = fig.colorbar(plt.cm.ScalarMappable(cmap=CONGESTION), cax=cax, orientation="horizontal")
     cb.set_ticks([0, 0.25, 0.5, 0.75, 1], labels=["Free", "", "Heavy", "", "Standstill"])
     cb.ax.tick_params(colors=DARK_INK2, labelsize=10, length=0)
     cb.outline.set_visible(False)
-    fig.text(0.5, 0.045, "Congestion index (1 − speed / free-flow speed) at the evening rush hour",
-             ha="center", color=DARK_INK2, fontsize=10.5)
+    fig.text(
+        0.5,
+        0.045,
+        "Congestion index (1 − speed / free-flow speed) at the evening rush hour",
+        ha="center",
+        color=DARK_INK2,
+        fontsize=10.5,
+    )
     fig.subplots_adjust(left=0.01, right=0.99, top=0.95, bottom=0.08, wspace=0.05, hspace=0.18)
     fig.savefig(out / "cities_grid.png", facecolor=DARK_BG)
     plt.close(fig)
@@ -175,8 +205,16 @@ def fig_weekly_profiles(cities: dict[str, TrafficService], out: Path, slugs: lis
         ax.plot(np.asarray(week_hour)[order], series.to_numpy()[order], color=BLUE, lw=2)
         weekend = "–".join(DAY_NAMES[d].title() for d in s.locale.weekend_days)
         ax.set_title(f"{label(s)}  ", fontsize=12)
-        ax.text(1.0, 1.02, f"weekend: {weekend} (shaded)", transform=ax.transAxes, ha="right", va="bottom",
-                color=INK2, fontsize=10)
+        ax.text(
+            1.0,
+            1.02,
+            f"weekend: {weekend} (shaded)",
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            color=INK2,
+            fontsize=10,
+        )
         ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
         ax.set_ylim(0, None)
         ax.grid(axis="x", visible=False)
@@ -184,8 +222,13 @@ def fig_weekly_profiles(cities: dict[str, TrafficService], out: Path, slugs: lis
     ax.tick_params(axis="x", length=0)
     ax.set_xlim(0, 168)
     fig.suptitle("Rush hours follow each country's working week", x=0.065, ha="left", fontweight="bold", fontsize=14)
-    fig.text(0.065, 0.955 - 0.01 * len(slugs), "Citywide congestion, weighted by lane-km, over one simulated week",
-             color=INK2, fontsize=10.5)
+    fig.text(
+        0.065,
+        0.955 - 0.01 * len(slugs),
+        "Citywide congestion, weighted by lane-km, over one simulated week",
+        color=INK2,
+        fontsize=10.5,
+    )
     fig.tight_layout(rect=(0, 0, 1, 0.95 - 0.012 * len(slugs)))
     fig.savefig(out / "weekly_profiles.png")
     plt.close(fig)
@@ -194,8 +237,14 @@ def fig_weekly_profiles(cities: dict[str, TrafficService], out: Path, slugs: lis
 def fig_forecast_example(s: TrafficService, out: Path) -> None:
     edge = s.bottlenecks(1).index[0]
     p = s.predictor
-    feats = build_features(s.network, s.matrix, p.horizon_steps, include_target=False,
-                           weekend_days=s.locale.weekend_days, edges_subset=[edge])
+    feats = build_features(
+        s.network,
+        s.matrix,
+        p.horizon_steps,
+        include_target=False,
+        weekend_days=s.locale.weekend_days,
+        edges_subset=[edge],
+    )
     feats["pred"] = np.clip(p.model.predict(feats[FEATURE_COLUMNS]), 0, 1)
     step = pd.Timedelta(minutes=p.horizon_minutes)
     target_ts = pd.DatetimeIndex(feats["timestamp"]) + step
@@ -219,12 +268,21 @@ def fig_forecast_example(s: TrafficService, out: Path) -> None:
     ax.set_ylim(0, 1)
     ax.legend(loc="upper left", ncols=3, fontsize=10)
     name = s.network.edge_table().at[edge, "name"]
-    ax.set_title(f"{p.horizon_minutes}-minute forecast on {name}, {label(s)} (top bottleneck), "
-                 f"{DAY_NAMES[day.day_of_week].title()} {day:%b %d}", pad=26)
+    ax.set_title(
+        f"{p.horizon_minutes}-minute forecast on {name}, {label(s)} (top bottleneck), "
+        f"{DAY_NAMES[day.day_of_week].title()} {day:%b %d}",
+        pad=26,
+    )
     mae_m = np.nanmean(np.abs(f.reindex(a.index) - a))
     mae_p = np.nanmean(np.abs(b.reindex(a.index) - a))
-    ax.text(0, 1.02, f"Mean absolute error on this day: model {mae_m:.3f}, persistence {mae_p:.3f}",
-            transform=ax.transAxes, color=INK2, fontsize=10)
+    ax.text(
+        0,
+        1.02,
+        f"Mean absolute error on this day: model {mae_m:.3f}, persistence {mae_p:.3f}",
+        transform=ax.transAxes,
+        color=INK2,
+        fontsize=10,
+    )
     ax.set_ylabel("Congestion")
     fig.savefig(out / "forecast_example.png")
     plt.close(fig)
@@ -236,10 +294,19 @@ def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.Dat
         if s.predictor is None:
             continue
         m = s.predictor.metrics
-        rows.append({"city": label(s), "country": s.meta.get("country") or "", "segments": len(s.network),
-                     "mae": m["mae"], "persistence_mae": m["persistence_mae"], "r2": m["r2"],
-                     "peak_mae": m["peak_mae"], "peak_persistence_mae": m["peak_persistence_mae"],
-                     "improvement": m["improvement_over_persistence_pct"]})
+        rows.append(
+            {
+                "city": label(s),
+                "country": s.meta.get("country") or "",
+                "segments": len(s.network),
+                "mae": m["mae"],
+                "persistence_mae": m["persistence_mae"],
+                "r2": m["r2"],
+                "peak_mae": m["peak_mae"],
+                "peak_persistence_mae": m["peak_persistence_mae"],
+                "improvement": m["improvement_over_persistence_pct"],
+            }
+        )
     df = pd.DataFrame(rows).sort_values("improvement")
     fig, ax = plt.subplots(figsize=(10, 0.36 * len(df) + 1.4))
     y = np.arange(len(df))
@@ -270,10 +337,25 @@ def fig_error_by_hour(cities: dict[str, TrafficService], out: Path) -> None:
     ax.plot(df.index, df["mae"], color=BLUE, lw=2, marker="o", ms=4)
     last = df.index.max()
     peak_h = df["persistence_mae"].idxmax()
-    ax.annotate("Persistence", (peak_h, df.at[peak_h, "persistence_mae"]), xytext=(8, 0),
-                textcoords="offset points", color=INK2, fontsize=10, va="center")
-    ax.annotate("Model", (peak_h, df.at[peak_h, "mae"]), xytext=(8, -2), textcoords="offset points",
-                color=BLUE, fontsize=10, va="center", fontweight="bold")
+    ax.annotate(
+        "Persistence",
+        (peak_h, df.at[peak_h, "persistence_mae"]),
+        xytext=(8, 0),
+        textcoords="offset points",
+        color=INK2,
+        fontsize=10,
+        va="center",
+    )
+    ax.annotate(
+        "Model",
+        (peak_h, df.at[peak_h, "mae"]),
+        xytext=(8, -2),
+        textcoords="offset points",
+        color=BLUE,
+        fontsize=10,
+        va="center",
+        fontweight="bold",
+    )
     ax.set_xticks(range(0, 24, 3), [f"{h:02d}:00" for h in range(0, 24, 3)])
     ax.set_xlim(-0.5, last + 0.5)
     ax.set_ylim(0, None)
@@ -285,8 +367,7 @@ def fig_error_by_hour(cities: dict[str, TrafficService], out: Path) -> None:
 
 def fig_bottlenecks(s: TrafficService, out: Path, top: int = 10) -> pd.DataFrame:
     b = s.bottlenecks(top)
-    fig, (ax, side) = plt.subplots(1, 2, figsize=(13, 7.5), facecolor=DARK_BG,
-                                   gridspec_kw={"width_ratios": [1.35, 1]})
+    fig, (ax, side) = plt.subplots(1, 2, figsize=(13, 7.5), facecolor=DARK_BG, gridspec_kw={"width_ratios": [1.35, 1]})
     ax.set_facecolor(DARK_BG)
     draw_context(ax, s, scale=1.4)
     segs = [d["geometry"] for _, _, d in s.network.graph.edges(data=True)]
@@ -296,10 +377,20 @@ def fig_bottlenecks(s: TrafficService, out: Path, top: int = 10) -> pd.DataFrame
         color = CONGESTION(min(1.0, r["peak_congestion"] * 1.4))
         g = np.array(geo[edge_id])
         ax.plot(g[:, 0], g[:, 1], color=color, lw=6, solid_capstyle="round", zorder=3)
-        ax.annotate(str(int(r["rank"])), (r["mid_lon"], r["mid_lat"]), xytext=(16, 16), textcoords="offset points",
-                    color=DARK_BG, fontsize=8.5, fontweight="bold", ha="center", va="center", zorder=5,
-                    bbox={"boxstyle": "circle,pad=0.25", "fc": DARK_INK, "ec": "none"},
-                    arrowprops={"arrowstyle": "-", "color": DARK_INK, "lw": 0.8, "shrinkA": 0, "shrinkB": 4})
+        ax.annotate(
+            str(int(r["rank"])),
+            (r["mid_lon"], r["mid_lat"]),
+            xytext=(16, 16),
+            textcoords="offset points",
+            color=DARK_BG,
+            fontsize=8.5,
+            fontweight="bold",
+            ha="center",
+            va="center",
+            zorder=5,
+            bbox={"boxstyle": "circle,pad=0.25", "fc": DARK_INK, "ec": "none"},
+            arrowprops={"arrowstyle": "-", "color": DARK_INK, "lw": 0.8, "shrinkA": 0, "shrinkB": 4},
+        )
     lon0, lat0, lon1, lat1 = s.network.bounds()
     ax.set_xlim(lon0, lon1)
     ax.set_ylim(lat0, lat1)
@@ -308,14 +399,27 @@ def fig_bottlenecks(s: TrafficService, out: Path, top: int = 10) -> pd.DataFrame
     side.set_facecolor(DARK_BG)
     side.axis("off")
     side.text(0, 1.0, f"Top {top} bottlenecks · {label(s)}", color=DARK_INK, fontsize=15, fontweight="bold", va="top")
-    side.text(0, 0.95, "score = 0.40 rush-hour congestion + 0.20 share of time congested\n"
-              "+ 0.25 queue pattern + 0.15 network centrality", color=DARK_INK2, fontsize=9.5, va="top")
+    side.text(
+        0,
+        0.95,
+        "score = 0.40 rush-hour congestion + 0.20 share of time congested\n"
+        "+ 0.25 queue pattern + 0.15 network centrality",
+        color=DARK_INK2,
+        fontsize=9.5,
+        va="top",
+    )
     for i, (_, r) in enumerate(b.iterrows()):
         yy = 0.84 - i * 0.082
         side.text(0, yy, f"{int(r['rank']):>2}", color=DARK_INK2, fontsize=11, va="top", family="DejaVu Sans Mono")
         side.text(0.08, yy, str(r["name"])[:34], color=DARK_INK, fontsize=11.5, va="top")
-        side.text(0.08, yy - 0.033, f"score {r['score']:.2f} · rush hour {r['peak_congestion']:.0%} · "
-                  f"queue {r['queue_signature']:.0%}", color=DARK_INK2, fontsize=9.5, va="top")
+        side.text(
+            0.08,
+            yy - 0.033,
+            f"score {r['score']:.2f} · rush hour {r['peak_congestion']:.0%} · queue {r['queue_signature']:.0%}",
+            color=DARK_INK2,
+            fontsize=9.5,
+            va="top",
+        )
     fig.subplots_adjust(left=0.01, right=0.99, top=0.97, bottom=0.03, wspace=0.04)
     fig.savefig(out / "bottlenecks.png", facecolor=DARK_BG)
     plt.close(fig)
@@ -326,9 +430,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default="data", type=Path)
     parser.add_argument("--out", default="docs/figures", type=Path)
-    parser.add_argument("--grid", default="tokyo-japan,manhattan-new-york,london-united-kingdom,sao-paulo-brazil,"
-                        "nairobi-kenya,riyadh-saudi-arabia,seoul-south-korea,berlin-germany,"
-                        "johannesburg-south-africa,dubai-united-arab-emirates,toronto-ontario-canada,monaco")
+    parser.add_argument(
+        "--grid",
+        default="tokyo-japan,manhattan-new-york,london-united-kingdom,sao-paulo-brazil,"
+        "nairobi-kenya,riyadh-saudi-arabia,seoul-south-korea,berlin-germany,"
+        "johannesburg-south-africa,dubai-united-arab-emirates,toronto-ontario-canada,monaco",
+    )
     parser.add_argument("--weekly", default="london-united-kingdom,riyadh-saudi-arabia,tehran-iran")
     parser.add_argument("--forecast-city", default="tokyo-japan")
     parser.add_argument("--bottleneck-city", default="manhattan-new-york")

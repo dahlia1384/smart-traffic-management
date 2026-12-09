@@ -76,10 +76,7 @@ def generate_observations(
     # --- per-edge demand factor: busy roads are central arterials ---------
     class_bias = table["road_class"].map(CLASS_DEMAND_BIAS).fillna(0.0)
     factor = (
-        0.55
-        + 0.75 * np.sqrt(table["centrality"].to_numpy())
-        + class_bias.to_numpy()
-        + rng.normal(0, 0.05, n_edges)
+        0.55 + 0.75 * np.sqrt(table["centrality"].to_numpy()) + class_bias.to_numpy() + rng.normal(0, 0.05, n_edges)
     ).clip(0.15, 1.5)
 
     # --- volume / capacity ratio over time ----------------------------------

@@ -58,9 +58,9 @@ class CongestionPredictor:
         if len(edges) > max_train_edges:
             rng = np.random.default_rng(random_state)
             subset = list(rng.choice(edges, size=max_train_edges, replace=False))
-        data = build_features(
-            network, matrix, horizon_steps, weekend_days=weekend_days, edges_subset=subset
-        ).dropna(subset=["target"])
+        data = build_features(network, matrix, horizon_steps, weekend_days=weekend_days, edges_subset=subset).dropna(
+            subset=["target"]
+        )
         times = np.sort(data["timestamp"].unique())
         cutoff = times[int(len(times) * (1 - test_fraction))]
         train, test = data[data["timestamp"] < cutoff], data[data["timestamp"] >= cutoff]
@@ -87,21 +87,23 @@ class CongestionPredictor:
         for h in range(24):
             sel = workday & (hours == h)
             if sel.any():
-                by_hour.append({
-                    "hour": h,
-                    "mae": round(float(mean_absolute_error(y[sel], pred[sel])), 4),
-                    "persistence_mae": round(float(mean_absolute_error(y[sel], persistence[sel])), 4),
-                })
+                by_hour.append(
+                    {
+                        "hour": h,
+                        "mae": round(float(mean_absolute_error(y[sel], pred[sel])), 4),
+                        "persistence_mae": round(float(mean_absolute_error(y[sel], persistence[sel])), 4),
+                    }
+                )
         metrics = {
             "mae": round(float(mae), 4),
             "rmse": round(float(np.sqrt(mean_squared_error(y, pred))), 4),
             "r2": round(float(r2_score(y, pred)), 4),
             "persistence_mae": round(float(base_mae), 4),
-            "improvement_over_persistence_pct": round(float(100 * (1 - mae / base_mae)), 1)
-            if base_mae > 0 else 0.0,
+            "improvement_over_persistence_pct": round(float(100 * (1 - mae / base_mae)), 1) if base_mae > 0 else 0.0,
             "peak_mae": round(float(mean_absolute_error(y[peak], pred[peak])), 4) if peak.any() else None,
             "peak_persistence_mae": round(float(mean_absolute_error(y[peak], persistence[peak])), 4)
-            if peak.any() else None,
+            if peak.any()
+            else None,
             "level_accuracy": round(float(np.mean(congestion_levels(pred) == congestion_levels(y))), 4),
             "workday_mae_by_hour": by_hour,
             "n_train": int(len(train)),

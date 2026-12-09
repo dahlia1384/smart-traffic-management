@@ -154,11 +154,21 @@ def context_from_overpass(data: dict, lat: float = 0.0, tol_m: float = 2.0) -> d
     features = []
     for kind in KINDS:
         if kind in polys and polys[kind]:
-            features.append({"type": "Feature", "properties": {"kind": kind},
-                             "geometry": {"type": "MultiPolygon", "coordinates": polys[kind]}})
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"kind": kind},
+                    "geometry": {"type": "MultiPolygon", "coordinates": polys[kind]},
+                }
+            )
         elif kind in lines and lines[kind]:
-            features.append({"type": "Feature", "properties": {"kind": kind},
-                             "geometry": {"type": "MultiLineString", "coordinates": lines[kind]}})
+            features.append(
+                {
+                    "type": "Feature",
+                    "properties": {"kind": kind},
+                    "geometry": {"type": "MultiLineString", "coordinates": lines[kind]},
+                }
+            )
     return {"type": "FeatureCollection", "features": features}
 
 

@@ -12,3 +12,10 @@ def test_bottlenecks_ranked(network, matrix):
 def test_bottlenecks_favour_arterials(network, matrix):
     top = find_bottlenecks(network, matrix, top=10)
     assert (top["road_class"] != "residential").sum() >= 5
+
+
+def test_one_bottleneck_per_road(network, matrix):
+    distinct = find_bottlenecks(network, matrix, top=8)
+    assert distinct["name"].is_unique
+    every_segment = find_bottlenecks(network, matrix, top=8, one_per_road=False)
+    assert not every_segment["name"].is_unique  # grid avenues have many segments

@@ -15,6 +15,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 
 from ..metrics import congestion_levels
 from ..network.graph import RoadNetwork
+from ..regional import SAT, SUN, is_weekend
 from .features import FEATURE_COLUMNS, HISTORY_STEPS, build_features
 
 
@@ -27,6 +28,7 @@ class CongestionPredictor:
     interval_minutes: int
     metrics: dict[str, Any] = field(default_factory=dict)
     trained_at: str = ""
+    weekend_days: tuple[int, ...] = (SAT, SUN)
 
     @property
     def horizon_minutes(self) -> int:
@@ -41,13 +43,24 @@ class CongestionPredictor:
         horizon_steps: int = 3,
         interval_minutes: int = 5,
         test_fraction: float = 0.2,
+        weekend_days: tuple[int, ...] = (SAT, SUN),
+        max_train_edges: int = 400,
         random_state: int = 0,
     ) -> CongestionPredictor:
         """Fit on the earliest ``1 - test_fraction`` of time, evaluate on the rest.
 
-        A chronological split avoids leaking the future into training.
+        A chronological split avoids leaking the future into training. On large
+        city networks a random sample of ``max_train_edges`` edges is used for
+        training rows (neighbour features still see the whole network).
         """
-        data = build_features(network, matrix, horizon_steps).dropna(subset=["target"])
+        edges = [e for e in matrix.columns if network.has_edge(e)]
+        subset = None
+        if len(edges) > max_train_edges:
+            rng = np.random.default_rng(random_state)
+            subset = list(rng.choice(edges, size=max_train_edges, replace=False))
+        data = build_features(
+            network, matrix, horizon_steps, weekend_days=weekend_days, edges_subset=subset
+        ).dropna(subset=["target"])
         times = np.sort(data["timestamp"].unique())
         cutoff = times[int(len(times) * (1 - test_fraction))]
         train, test = data[data["timestamp"] < cutoff], data[data["timestamp"] >= cutoff]
@@ -67,8 +80,18 @@ class CongestionPredictor:
         mae = mean_absolute_error(y, pred)
         base_mae = mean_absolute_error(y, persistence)
         ts = pd.DatetimeIndex(test["timestamp"])
-        peak = ((ts.day_of_week < 5) & (((ts.hour >= 7) & (ts.hour < 10)) | ((ts.hour >= 16) & (ts.hour < 19))))
-        peak = np.asarray(peak)
+        workday = ~is_weekend(ts.day_of_week, weekend_days)
+        peak = workday & np.asarray(((ts.hour >= 7) & (ts.hour < 10)) | ((ts.hour >= 16) & (ts.hour < 19)))
+        hours = np.asarray(ts.hour)
+        by_hour = []
+        for h in range(24):
+            sel = workday & (hours == h)
+            if sel.any():
+                by_hour.append({
+                    "hour": h,
+                    "mae": round(float(mean_absolute_error(y[sel], pred[sel])), 4),
+                    "persistence_mae": round(float(mean_absolute_error(y[sel], persistence[sel])), 4),
+                })
         metrics = {
             "mae": round(float(mae), 4),
             "rmse": round(float(np.sqrt(mean_squared_error(y, pred))), 4),
@@ -80,6 +103,7 @@ class CongestionPredictor:
             "peak_persistence_mae": round(float(mean_absolute_error(y[peak], persistence[peak])), 4)
             if peak.any() else None,
             "level_accuracy": round(float(np.mean(congestion_levels(pred) == congestion_levels(y))), 4),
+            "workday_mae_by_hour": by_hour,
             "n_train": int(len(train)),
             "n_test": int(len(test)),
         }
@@ -89,6 +113,7 @@ class CongestionPredictor:
             interval_minutes=interval_minutes,
             metrics=metrics,
             trained_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            weekend_days=tuple(weekend_days),
         )
 
     # -------------------------------------------------------------- predict
@@ -97,7 +122,8 @@ class CongestionPredictor:
         window = matrix.loc[:at].tail(HISTORY_STEPS)
         if window.empty:
             raise ValueError(f"No observations at or before {at}")
-        feats = build_features(network, window, self.horizon_steps, include_target=False)
+        weekend = tuple(getattr(self, "weekend_days", (SAT, SUN)))
+        feats = build_features(network, window, self.horizon_steps, include_target=False, weekend_days=weekend)
         latest = feats[feats["timestamp"] == window.index[-1]]
         pred = np.clip(self.model.predict(latest[FEATURE_COLUMNS]), 0, 1)
         out = pd.DataFrame(

@@ -1,69 +1,91 @@
-"""Command line interface: ``smart-traffic <command>``."""
+"""Command line interface: ``smart-traffic <command>``.
+
+Examples::
+
+    smart-traffic demo
+    smart-traffic city add "Nairobi, Kenya" --radius 3000
+    smart-traffic city add "Riyadh, Saudi Arabia" --level major --radius 6000
+    smart-traffic city list
+    smart-traffic serve
+"""
 
 from __future__ import annotations
 
 import argparse
 import logging
-from pathlib import Path
 
 from .config import get_settings
+from .regional import DAY_NAMES
 
 
-def _bbox(value: str) -> tuple[float, float, float, float]:
-    parts = [float(p) for p in value.split(",")]
-    if len(parts) != 4:
-        raise argparse.ArgumentTypeError("bbox must be south,west,north,east")
-    return parts[0], parts[1], parts[2], parts[3]
+def _registry(args: argparse.Namespace):
+    from .registry import CityRegistry
+
+    return CityRegistry(args.data_dir)
 
 
-def cmd_bootstrap(args: argparse.Namespace) -> None:
+def cmd_demo(args: argparse.Namespace) -> None:
+    from .registry import DEMO_SLUG
     from .service import TrafficService
 
     service = TrafficService.bootstrap_synthetic(
-        rows=args.rows, cols=args.cols, days=args.days, horizon_steps=args.horizon, seed=args.seed
+        rows=args.rows, cols=args.cols, days=args.days, horizon_steps=args.horizon, seed=args.seed,
+        meta={"name": "Demo grid", "display_name": "Synthetic demo city (Vancouver, Canada)",
+              "country": "Canada", "center": [49.2827, -123.1207]},
     )
-    service.save(args.data_dir)
-    _report(service, args.data_dir)
+    _registry(args).put(DEMO_SLUG, service)
+    _report(service)
 
 
-def cmd_osm(args: argparse.Namespace) -> None:
-    from .network.osm import load_osm_network
-    from .service import TrafficService
+def cmd_city_add(args: argparse.Namespace) -> None:
+    from .regional import parse_days
+    from .registry import CityRequest
 
-    point = tuple(float(p) for p in args.point.split(",")) if args.point else None
-    network = load_osm_network(place=args.place, point=point, dist_m=args.dist)
-    print(f"Loaded {len(network)} road segments from OpenStreetMap")
-    service = TrafficService.bootstrap_synthetic(
-        days=args.days, horizon_steps=args.horizon, network=network, source="osm+synthetic-demand"
+    registry = _registry(args)
+    req = CityRequest(
+        query=args.query,
+        radius_m=args.radius,
+        road_level=args.level,
+        days=args.days,
+        engine=args.engine,
+        weekend_days=parse_days(args.weekend) if args.weekend else None,
+        slug=args.slug,
     )
-    service.save(args.data_dir)
-    _report(service, args.data_dir)
+    job = registry.submit(req)
+    print(f"Building {job.slug} …")
+    job = registry.wait(job.slug)
+    if job.state != "ready":
+        raise SystemExit(f"Failed: {job.error}")
+    _report(registry.get(job.slug))
 
 
-def cmd_sumo(args: argparse.Namespace) -> None:
-    from .service import TrafficService
-    from .simulation.sumo import run_pipeline
+def cmd_city_list(args: argparse.Namespace) -> None:
+    cities = _registry(args).list()
+    if not cities:
+        print("No cities yet. Try: smart-traffic demo  or  smart-traffic city add \"Lisbon, Portugal\"")
+    for c in cities:
+        cong = c.get("latest_mean_congestion")
+        print(f"{c['slug']:<28} {c['name']:<24} {c.get('country') or '':<18} "
+              f"{c.get('edges') or 0:>6} segments  {c.get('timezone') or '':<22} "
+              f"{'' if cong is None else f'{cong:.0%} congested'}")
 
-    demand = [float(x) for x in args.demand.split(",")]
-    network, obs = run_pipeline(args.bbox, Path(args.data_dir) / "sumo", hourly_demand=demand,
-                                start=args.start, interval_s=args.interval * 60)
-    service = TrafficService(network, obs, interval_minutes=args.interval, source="osm+sumo")
-    service.retrain(args.horizon)
-    service.save(args.data_dir)
-    _report(service, args.data_dir)
+
+def cmd_city_remove(args: argparse.Namespace) -> None:
+    _registry(args).delete(args.slug)
+    print(f"Removed {args.slug}")
 
 
 def cmd_train(args: argparse.Namespace) -> None:
-    from .service import TrafficService
-
-    service = TrafficService.load(args.data_dir)
+    registry = _registry(args)
+    service = registry.get(args.city)
     service.retrain(args.horizon)
-    service.save(args.data_dir)
-    _report(service, args.data_dir)
+    registry.put(args.city, service)
+    _report(service)
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
     import os
+    from pathlib import Path
 
     import uvicorn
 
@@ -71,55 +93,60 @@ def cmd_serve(args: argparse.Namespace) -> None:
     uvicorn.run("smart_traffic.api.app:app", host=args.host, port=args.port, reload=args.reload)
 
 
-def _report(service, data_dir) -> None:
-    print(f"Saved {len(service.network)} edges and {len(service.observations):,} observations to {data_dir}")
+def _report(service) -> None:
+    loc = service.locale
+    weekend = "/".join(DAY_NAMES[d] for d in loc.weekend_days)
+    print(f"{service.meta.get('display_name') or service.network.name}")
+    print(f"  {len(service.network):,} road segments · {service.matrix.size:,} measurements · "
+          f"tz {loc.timezone} · weekend {weekend}"
+          f" · drives on the {loc.driving_side} · {loc.speed_unit}")
     if service.predictor:
         m = service.predictor.metrics
         print(
-            f"Model (+{service.predictor.horizon_minutes} min): MAE {m['mae']:.3f} "
-            f"vs persistence {m['persistence_mae']:.3f} "
-            f"({m['improvement_over_persistence_pct']}% better), R² {m['r2']:.3f}; "
+            f"  Forecast +{service.predictor.horizon_minutes} min: MAE {m['mae']:.3f} vs persistence "
+            f"{m['persistence_mae']:.3f} ({m['improvement_over_persistence_pct']}% better), R² {m['r2']:.3f}; "
             f"rush hour MAE {m['peak_mae']} vs {m['peak_persistence_mae']}"
         )
-    top = service.bottlenecks(5)
-    print("Top bottlenecks:")
-    for edge_id, row in top.iterrows():
-        print(f"  {int(row['rank'])}. {row['name']} [{edge_id}] score {row['score']:.3f}")
+    print("  Top bottlenecks:")
+    for edge_id, row in service.bottlenecks(5).iterrows():
+        print(f"    {int(row['rank'])}. {row['name']} [{edge_id}] score {row['score']:.3f}")
 
 
 def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
-    parser = argparse.ArgumentParser(prog="smart-traffic", description=__doc__)
-    parser.add_argument("--data-dir", default=str(settings.data_dir), help="where data and models are stored")
+    parser = argparse.ArgumentParser(prog="smart-traffic", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-dir", default=str(settings.data_dir), help="where cities are stored")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("bootstrap", help="synthetic city grid + synthetic traffic + model")
+    p = sub.add_parser("demo", help="(re)build the synthetic demo city")
     p.add_argument("--rows", type=int, default=8)
     p.add_argument("--cols", type=int, default=8)
     p.add_argument("--days", type=int, default=14)
     p.add_argument("--horizon", type=int, default=settings.horizon_steps, help="steps ahead to predict")
     p.add_argument("--seed", type=int, default=0)
-    p.set_defaults(func=cmd_bootstrap)
+    p.set_defaults(func=cmd_demo)
 
-    p = sub.add_parser("osm", help="real OSM road network + synthetic demand + model")
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--place", help='e.g. "Kelowna, British Columbia, Canada"')
-    g.add_argument("--point", help="lat,lon")
-    p.add_argument("--dist", type=float, default=1500, help="radius in metres for --point")
-    p.add_argument("--days", type=int, default=14)
-    p.add_argument("--horizon", type=int, default=settings.horizon_steps)
-    p.set_defaults(func=cmd_osm)
+    city = sub.add_parser("city", help="manage cities").add_subparsers(dest="city_command", required=True)
+    p = city.add_parser("add", help="build any city from OpenStreetMap")
+    p.add_argument("query", help='a place name, e.g. "São Paulo, Brazil"')
+    p.add_argument("--radius", type=float, default=3000, help="metres around the city centre (default 3000)")
+    p.add_argument("--level", choices=["major", "drive", "all"], default="drive",
+                   help="major = motorway..secondary, drive = + tertiary, all = + residential")
+    p.add_argument("--days", type=int, default=7, help="days of traffic to simulate")
+    p.add_argument("--engine", choices=["synthetic", "sumo"], default="synthetic")
+    p.add_argument("--weekend", help="override the local weekend, e.g. fri,sat")
+    p.add_argument("--slug", help="folder / URL name (default: from the query)")
+    p.set_defaults(func=cmd_city_add)
+    p = city.add_parser("list", help="list cities")
+    p.set_defaults(func=cmd_city_list)
+    p = city.add_parser("remove", help="delete a city's data")
+    p.add_argument("slug")
+    p.set_defaults(func=cmd_city_remove)
 
-    p = sub.add_parser("sumo", help="OSM -> SUMO microsimulation -> model")
-    p.add_argument("--bbox", type=_bbox, required=True, help="south,west,north,east")
-    p.add_argument("--demand", default="0.6,1.0,0.8,0.7,0.9,1.0", help="relative demand per simulated hour")
-    p.add_argument("--start", default="2026-01-05 06:00", help="wall-clock time of simulation start")
-    p.add_argument("--interval", type=int, default=5, help="aggregation interval in minutes")
-    p.add_argument("--horizon", type=int, default=settings.horizon_steps)
-    p.set_defaults(func=cmd_sumo)
-
-    p = sub.add_parser("train", help="retrain the model on stored observations")
+    p = sub.add_parser("train", help="retrain a city's model")
+    p.add_argument("--city", default="demo")
     p.add_argument("--horizon", type=int, default=settings.horizon_steps)
     p.set_defaults(func=cmd_train)
 

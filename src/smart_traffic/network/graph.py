@@ -45,6 +45,52 @@ def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def offset_polyline(coords: list[list[float]], offset_m: float, side: str = "right") -> list[list[float]]:
+    """Shift a lon/lat polyline sideways by ``offset_m`` metres.
+
+    ``side="right"`` moves it to the right of the direction of travel (right-hand
+    traffic); ``"left"`` to the left. Used so both directions of a two-way road are
+    visible on the map, each on its correct side.
+    """
+    if len(coords) < 2 or offset_m == 0:
+        return coords
+    lat0 = sum(c[1] for c in coords) / len(coords)
+    mx, my = 111_320.0 * math.cos(math.radians(lat0)), 111_320.0
+    pts = np.array([[c[0] * mx, c[1] * my] for c in coords])
+    seg = np.diff(pts, axis=0)
+    seg_len = np.linalg.norm(seg, axis=1, keepdims=True)
+    seg_len[seg_len == 0] = 1.0
+    unit = seg / seg_len
+    normals = np.column_stack([unit[:, 1], -unit[:, 0]])  # right-hand normal
+    vertex_normals = np.vstack([normals[:1], normals[:-1] + normals[1:], normals[-1:]])
+    vn_len = np.linalg.norm(vertex_normals, axis=1, keepdims=True)
+    vn_len[vn_len == 0] = 1.0
+    sign = 1.0 if side == "right" else -1.0
+    shifted = pts + sign * offset_m * vertex_normals / vn_len
+    return [[round(x / mx, 7), round(y / my, 7)] for x, y in shifted]
+
+
+def offset_two_way_edges(graph: nx.DiGraph, driving_side: str = "right", offset_m: float = 6.0) -> None:
+    """Offset the geometry of every edge whose reverse edge also exists."""
+    for u, v, d in graph.edges(data=True):
+        if graph.has_edge(v, u):
+            d["geometry"] = offset_polyline(d["geometry"], offset_m, driving_side)
+
+
+def display_name(d: dict[str, Any]) -> str:
+    """Road name for display. Unnamed OSM roads were stored under their class
+    (e.g. "Secondary"); show them as "Unnamed secondary road" instead."""
+    name = (d.get("name") or "").strip()
+    road_class = str(d.get("road_class") or "road").replace("_", " ")
+    if not name or name.lower() == road_class.lower() or name == "Unnamed road":
+        return f"Unnamed {road_class} road"
+    return name
+
+
+def is_unnamed(name: str) -> bool:
+    return name.startswith("Unnamed ")
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, (np.integer,)):
         return int(value)
@@ -63,6 +109,7 @@ class RoadNetwork:
             d["edge_id"]: (u, v) for u, v, d in graph.edges(data=True)
         }
         self._centrality: pd.Series | None = None
+        self._neighbor_cache: dict[int, tuple[sparse.csr_matrix, sparse.csr_matrix]] = {}
         self._table: pd.DataFrame | None = None
 
     # ------------------------------------------------------------------ basics
@@ -96,7 +143,7 @@ class RoadNetwork:
                         "edge_id": d["edge_id"],
                         "u": u,
                         "v": v,
-                        "name": d.get("name") or "Unnamed road",
+                        "name": display_name(d),
                         "road_class": d.get("road_class", "unclassified"),
                         "length_m": float(d["length_m"]),
                         "speed_limit_kph": float(d["speed_limit_kph"]),
@@ -124,6 +171,9 @@ class RoadNetwork:
         edge ``i`` (U-turns excluded), so ``up @ x`` is the mean of ``x`` over the
         upstream neighbours of every edge. ``down`` is the same for outgoing edges.
         """
+        key = hash(tuple(edge_order))
+        if key in self._neighbor_cache:
+            return self._neighbor_cache[key]
         idx = {e: i for i, e in enumerate(edge_order)}
         n = len(edge_order)
         up_r, up_c, dn_r, dn_c = [], [], [], []
@@ -150,7 +200,11 @@ class RoadNetwork:
             deg[deg == 0] = 1.0
             return sparse.diags(1.0 / deg) @ m
 
-        return build(up_r, up_c).tocsr(), build(dn_r, dn_c).tocsr()
+        result = (build(up_r, up_c).tocsr(), build(dn_r, dn_c).tocsr())
+        if len(self._neighbor_cache) > 8:
+            self._neighbor_cache.clear()
+        self._neighbor_cache[key] = result
+        return result
 
     def edge_centrality(self, max_sources: int = 300) -> pd.Series:
         """Edge betweenness centrality on free-flow travel time, scaled to [0, 1].
@@ -181,7 +235,7 @@ class RoadNetwork:
                 continue
             props = {
                 "edge_id": eid,
-                "name": d.get("name") or "Unnamed road",
+                "name": display_name(d),
                 "road_class": d.get("road_class", "unclassified"),
                 "lanes": int(d["lanes"]),
                 "speed_limit_kph": _jsonable(d["speed_limit_kph"]),

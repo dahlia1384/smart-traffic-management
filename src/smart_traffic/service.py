@@ -1,10 +1,11 @@
-"""Application state: network, observations, trained model and derived views."""
+"""Per-city application state: network, measurements, trained model and derived views."""
 
 from __future__ import annotations
 
 import json
 import logging
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,9 @@ import pandas as pd
 from .analysis.bottlenecks import find_bottlenecks
 from .metrics import congestion_levels
 from .network.graph import RoadNetwork
-from .prediction.features import congestion_matrix
+from .prediction.features import MEASURES, wide_matrices
 from .prediction.model import CongestionPredictor
+from .regional import CityLocale, is_weekend
 
 log = logging.getLogger(__name__)
 
@@ -26,6 +28,12 @@ META_FILE = "meta.json"
 
 
 class TrafficService:
+    """Everything the API needs for one city.
+
+    Measurements are held as wide float32 matrices (time x edge), which is far
+    smaller than the long table for city-sized networks.
+    """
+
     def __init__(
         self,
         network: RoadNetwork,
@@ -33,16 +41,21 @@ class TrafficService:
         predictor: CongestionPredictor | None = None,
         interval_minutes: int = 5,
         source: str = "synthetic",
+        locale: CityLocale | None = None,
+        meta: dict[str, Any] | None = None,
     ):
-        obs = observations[observations["edge_id"].isin(network.edge_ids)].copy()
-        obs["timestamp"] = pd.to_datetime(obs["timestamp"])
+        obs = observations[observations["edge_id"].astype(str).isin(set(network.edge_ids))]
+        obs = obs.assign(timestamp=pd.to_datetime(obs["timestamp"]))
         self.network = network
-        self.observations = obs.sort_values(["timestamp", "edge_id"]).reset_index(drop=True)
-        self.by_time = self.observations.set_index("timestamp").sort_index()
-        self.matrix = congestion_matrix(self.observations)
+        self.frames = wide_matrices(obs)
+        edges = [e for e in self.frames["congestion"].columns if network.has_edge(e)]
+        self.frames = {k: v[edges] for k, v in self.frames.items()}
+        self.matrix = self.frames["congestion"]
         self.predictor = predictor
         self.interval_minutes = interval_minutes
         self.source = source
+        self.locale = locale or CityLocale()
+        self.meta: dict[str, Any] = dict(meta or {})
         self._bottlenecks: pd.DataFrame | None = None
         self._lock = threading.Lock()
 
@@ -62,59 +75,76 @@ class TrafficService:
     # ------------------------------------------------------------- views
     def snapshot(self, at: str | pd.Timestamp | None = None) -> tuple[pd.Timestamp, pd.DataFrame]:
         ts = self.resolve_timestamp(at)
-        rows = self.by_time.loc[[ts]].set_index("edge_id")
-        cols = ["congestion", "mean_speed_kph", "free_flow_kph", "flow_vph", "occupancy", "vehicle_count"]
-        out = rows[cols].copy()
+        out = pd.DataFrame({m: self.frames[m].loc[ts] for m in MEASURES})
+        out.index.name = "edge_id"
+        out["vehicle_count"] = out["vehicle_count"].round()
         out["level"] = congestion_levels(out["congestion"].to_numpy())
         return ts, out
 
     def forecast(self, at: str | pd.Timestamp | None = None) -> tuple[pd.Timestamp, pd.DataFrame]:
         if self.predictor is None:
-            raise RuntimeError("No trained model; run `smart-traffic train` or POST /api/model/retrain")
+            raise RuntimeError("No trained model; run `smart-traffic train` or POST .../model/retrain")
         ts = self.resolve_timestamp(at)
         return ts, self.predictor.predict_at(self.network, self.matrix, ts)
 
     def bottlenecks(self, top: int = 10) -> pd.DataFrame:
         with self._lock:
             if self._bottlenecks is None or len(self._bottlenecks) < top:
-                self._bottlenecks = find_bottlenecks(self.network, self.matrix, top=max(top, 25))
+                self._bottlenecks = find_bottlenecks(
+                    self.network, self.matrix, top=max(top, 25), weekend_days=self.locale.weekend_days
+                )
             return self._bottlenecks.head(top)
 
     def edge_timeseries(self, edge_id: str, end: str | None = None, hours: float = 24) -> pd.DataFrame:
-        if not self.network.has_edge(edge_id):
+        if edge_id not in self.matrix.columns:
             raise KeyError(edge_id)
         end_ts = self.resolve_timestamp(end)
         start_ts = end_ts - pd.Timedelta(hours=hours)
-        rows = self.observations[self.observations["edge_id"] == edge_id]
-        rows = rows[(rows["timestamp"] > start_ts) & (rows["timestamp"] <= end_ts)]
-        return rows[["timestamp", "congestion", "mean_speed_kph", "flow_vph"]]
+        window = slice(start_ts + pd.Timedelta(seconds=1), end_ts)
+        df = pd.DataFrame(
+            {m: self.frames[m].loc[window, edge_id] for m in ("congestion", "mean_speed_kph", "flow_vph")}
+        )
+        df.index.name = "timestamp"
+        return df.reset_index()
 
     def citywide(self, end: str | None = None, hours: float | None = 24) -> pd.Series:
         """Network-wide congestion over time, weighted by lane-kilometres."""
         table = self.network.edge_table().reindex(self.matrix.columns)
         weights = (table["length_m"] * table["lanes"]).to_numpy()
-        values = self.matrix.ffill().fillna(0).to_numpy()
+        values = self.matrix.ffill().fillna(0).to_numpy(dtype="float64")
         series = pd.Series(values @ weights / weights.sum(), index=self.matrix.index)
         if hours is not None:
             end_ts = self.resolve_timestamp(end)
             series = series[(series.index > end_ts - pd.Timedelta(hours=hours)) & (series.index <= end_ts)]
         return series.round(4)
 
+    def rush_hour_congestion(self) -> float:
+        """Mean citywide congestion over local workday rush hours (7-10 and 16-19)."""
+        series = self.citywide(hours=None)
+        idx = pd.DatetimeIndex(series.index)
+        workday = ~is_weekend(idx.day_of_week, self.locale.weekend_days)
+        peak = workday & (((idx.hour >= 7) & (idx.hour < 10)) | ((idx.hour >= 16) & (idx.hour < 19)))
+        return round(float(series[peak].mean()), 4) if peak.any() else round(float(series.mean()), 4)
+
     def summary(self) -> dict[str, Any]:
         ts = self.timestamps
         latest_ts, latest = self.snapshot()
         min_lon, min_lat, max_lon, max_lat = self.network.bounds()
+        table = self.network.edge_table()
         return {
+            "city": {k: self.meta.get(k) for k in ("slug", "name", "display_name", "country", "center")},
+            "locale": self.locale.to_dict(),
             "network": {
                 "name": self.network.name,
                 "source": self.source,
                 "edges": len(self.network),
                 "intersections": self.network.graph.number_of_nodes(),
-                "lane_km": round(float((self.network.edge_table().eval("length_m * lanes")).sum() / 1000), 1),
+                "lane_km": round(float((table["length_m"] * table["lanes"]).sum() / 1000), 1),
                 "bounds": [min_lon, min_lat, max_lon, max_lat],
+                "road_classes": table["road_class"].value_counts().to_dict(),
             },
             "observations": {
-                "rows": int(len(self.observations)),
+                "rows": int(self.matrix.size),
                 "start": ts[0].isoformat(),
                 "end": ts[-1].isoformat(),
                 "interval_minutes": self.interval_minutes,
@@ -131,22 +161,53 @@ class TrafficService:
     # ---------------------------------------------------------- training
     def retrain(self, horizon_steps: int = 3) -> CongestionPredictor:
         predictor = CongestionPredictor.train(
-            self.network, self.matrix, horizon_steps=horizon_steps, interval_minutes=self.interval_minutes
+            self.network,
+            self.matrix,
+            horizon_steps=horizon_steps,
+            interval_minutes=self.interval_minutes,
+            weekend_days=self.locale.weekend_days,
         )
         self.predictor = predictor
         return predictor
 
     # ------------------------------------------------------- persistence
+    def to_long(self) -> pd.DataFrame:
+        """Wide matrices -> the long interchange schema used on disk."""
+        idx = self.matrix.index
+        edges = list(self.matrix.columns)
+        n_t, n_e = self.matrix.shape
+        data: dict[str, Any] = {
+            "timestamp": np.repeat(idx.to_numpy(), n_e),
+            "edge_id": pd.Categorical.from_codes(np.tile(np.arange(n_e), n_t), categories=edges),
+        }
+        for m in MEASURES:
+            data[m] = self.frames[m].to_numpy().ravel()
+        return pd.DataFrame(data)
+
     def save(self, data_dir: str | Path) -> None:
         data_dir = Path(data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         self.network.save(data_dir / NETWORK_FILE)
-        self.observations.to_parquet(data_dir / OBSERVATIONS_FILE, index=False)
+        self.to_long().to_parquet(data_dir / OBSERVATIONS_FILE, index=False)
         if self.predictor is not None:
             self.predictor.save(data_dir / MODEL_FILE)
-        (data_dir / META_FILE).write_text(
-            json.dumps({"interval_minutes": self.interval_minutes, "source": self.source}, indent=2)
-        )
+        _, latest = self.snapshot()
+        lon0, lat0, lon1, lat1 = self.network.bounds()
+        meta = {
+            **self.meta,
+            "interval_minutes": self.interval_minutes,
+            "source": self.source,
+            "locale": self.locale.to_dict(),
+            "edges": len(self.network),
+            "bounds": [lon0, lat0, lon1, lat1],
+            "center": self.meta.get("center") or [(lat0 + lat1) / 2, (lon0 + lon1) / 2],
+            "latest_mean_congestion": round(float(latest["congestion"].mean()), 4),
+            "rush_hour_congestion": self.rush_hour_congestion(),
+            "model_mae": self.predictor.metrics.get("mae") if self.predictor else None,
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        self.meta = meta
+        (data_dir / META_FILE).write_text(json.dumps(meta, indent=2, ensure_ascii=False))
 
     @staticmethod
     def exists(data_dir: str | Path) -> bool:
@@ -164,6 +225,8 @@ class TrafficService:
             predictor,
             interval_minutes=int(meta.get("interval_minutes", 5)),
             source=meta.get("source", "unknown"),
+            locale=CityLocale.from_dict(meta.get("locale")),
+            meta=meta,
         )
 
     @classmethod
@@ -177,24 +240,19 @@ class TrafficService:
         seed: int = 0,
         network: RoadNetwork | None = None,
         source: str = "synthetic",
+        locale: CityLocale | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> TrafficService:
         from .network.synthetic import build_grid_network
         from .simulation.synthetic import generate_observations
 
-        network = network or build_grid_network(rows=rows, cols=cols, seed=seed)
-        obs = generate_observations(network, days=days, interval_minutes=interval_minutes, seed=seed)
-        service = cls(network, obs, interval_minutes=interval_minutes, source=source)
+        locale = locale or CityLocale(country_code="ca", timezone="America/Vancouver")
+        network = network or build_grid_network(rows=rows, cols=cols, seed=seed, driving_side=locale.driving_side)
+        obs = generate_observations(
+            network, days=days, interval_minutes=interval_minutes, seed=seed, weekend_days=locale.weekend_days
+        )
+        service = cls(network, obs, interval_minutes=interval_minutes, source=source, locale=locale, meta=meta)
         service.retrain(horizon_steps)
-        return service
-
-    @classmethod
-    def load_or_bootstrap(cls, data_dir: str | Path) -> TrafficService:
-        if cls.exists(data_dir):
-            log.info("Loading data from %s", data_dir)
-            return cls.load(data_dir)
-        log.info("No data in %s; generating a synthetic city and training a model", data_dir)
-        service = cls.bootstrap_synthetic()
-        service.save(data_dir)
         return service
 
 
@@ -205,5 +263,14 @@ def records(df: pd.DataFrame) -> list[dict[str, Any]]:
         if pd.api.types.is_datetime64_any_dtype(out[col]):
             out[col] = out[col].dt.strftime("%Y-%m-%dT%H:%M:%S")
     out = out.astype(object).where(pd.notna(out), None)
-    return [{k: (v.item() if isinstance(v, np.generic) else v) for k, v in r.items()}
-            for r in out.to_dict(orient="records")]
+    rows = []
+    for r in out.to_dict(orient="records"):
+        row = {}
+        for k, v in r.items():
+            if isinstance(v, np.generic):
+                v = v.item()
+            if isinstance(v, float):
+                v = round(v, 4)
+            row[k] = v
+        rows.append(row)
+    return rows

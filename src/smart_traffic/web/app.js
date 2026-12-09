@@ -7,99 +7,130 @@ const STOPS = [
   [0.75, [249, 115, 22]],
   [1.0, [220, 38, 38]],
 ];
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const state = {
+  city: null,
+  summary: null,
   timestamps: [],
   idx: 0,
   mode: "observed",
   layer: null,
+  worldLayer: L.layerGroup(),
   selected: null,
   playing: null,
   citywide: [],
   horizon: null,
+  unit: "kph",
+  thin: false,
+  pending: 0,
 };
 
 const $ = (id) => document.getElementById(id);
-const api = (path) => fetch(path).then((r) => {
-  if (!r.ok) throw new Error(`${path}: ${r.status}`);
-  return r.json();
-});
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, opts) {
+  state.pending++;
+  $("loading").hidden = false;
+  try {
+    const r = await fetch(path, opts);
+    if (!r.ok) {
+      let detail = r.statusText;
+      try { detail = (await r.json()).detail || detail; } catch { /* not json */ }
+      throw new Error(typeof detail === "string" ? detail : detail.map?.((d) => d.msg).join("; ") || JSON.stringify(detail));
+    }
+    return r.status === 204 ? null : await r.json();
+  } finally {
+    if (--state.pending === 0) $("loading").hidden = true;
+  }
+}
+const cityApi = (path) => api(`/api/cities/${state.city}${path}`);
 
 function colorFor(c) {
-  if (c == null) return "#555";
+  if (c == null) return "#4b5263";
   for (let i = 1; i < STOPS.length; i++) {
     const [t1, c1] = STOPS[i];
     const [t0, c0] = STOPS[i - 1];
     if (c <= t1) {
       const f = (c - t0) / (t1 - t0);
-      const rgb = c0.map((v, k) => Math.round(v + f * (c1[k] - v)));
-      return `rgb(${rgb.join(",")})`;
+      return `rgb(${c0.map((v, k) => Math.round(v + f * (c1[k] - v))).join(",")})`;
     }
   }
   return "rgb(220,38,38)";
 }
 
-const fmtTime = (iso) =>
-  new Date(iso).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+// Timestamps are the city's local wall-clock time (no UTC offset), so they are shown as-is.
+const d = (iso) => new Date(iso);
+const fmtClock = (iso) => d(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const fmtDay = (iso) => `${DAY_NAMES[(d(iso).getDay() + 6) % 7]} ${d(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
 const pct = (v) => (v == null ? "–" : `${Math.round(v * 100)}%`);
+const speed = (kph) => (kph == null ? "–" : state.unit === "mph" ? `${Math.round(kph / 1.609)} mph` : `${Math.round(kph)} km/h`);
+const pyDay = (iso) => (d(iso).getDay() + 6) % 7;
 
 // ---------------------------------------------------------------- map
-const map = L.map("map", { zoomControl: true, preferCanvas: true });
-L.tileLayer("https://{s}.basemap.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; CARTO',
+const map = L.map("map", { zoomControl: false, preferCanvas: true, worldCopyJump: true, minZoom: 2, zoomSnap: 0.25 });
+L.control.zoom({ position: "topleft" }).addTo(map);
+map.createPane("labels").classList.add("leaflet-labels-pane");
+map.getPane("labels").style.zIndex = 450;
+const CARTO = "https://{s}.basemap.cartocdn.com";
+L.tileLayer(`${CARTO}/dark_nolabels/{z}/{x}/{y}{r}.png`, {
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
   maxZoom: 20,
 }).addTo(map);
+L.tileLayer(`${CARTO}/dark_only_labels/{z}/{x}/{y}{r}.png`, { pane: "labels", maxZoom: 20 }).addTo(map);
+map.setView([20, 10], 2);
 
-function valueOf(p) {
-  return state.mode === "observed" ? p.congestion : p.predicted_congestion;
-}
+const valueOf = (p) => (state.mode === "observed" ? p.congestion : p.predicted_congestion);
 
 function popupHtml(p) {
-  const rows = state.mode === "observed"
-    ? `Congestion <b>${pct(p.congestion)}</b> (${p.level})<br>Speed ${p.mean_speed_kph} / ${p.free_flow_kph} km/h<br>Flow ${Math.round(p.flow_vph)} veh/h`
-    : `Now <b>${pct(p.current_congestion)}</b> → in ${state.horizon} min <b>${pct(p.predicted_congestion)}</b> (${p.level})`;
-  return `<b>${p.name}</b><br><span style="color:#888">${p.road_class} · ${p.lanes} lane(s)</span><br>${rows}`;
+  const head = `<div class="popup-title">${esc(p.name)}</div>
+    <div class="popup-sub">${esc(p.road_class)} · ${p.lanes} lane${p.lanes > 1 ? "s" : ""} · limit ${speed(p.speed_limit_kph)}</div>`;
+  if (state.mode === "observed") {
+    return `${head}<div class="popup-big" style="color:${colorFor(p.congestion)}">${pct(p.congestion)} <span class="small muted">${p.level}</span></div>
+      Speed <b>${speed(p.mean_speed_kph)}</b> of ${speed(p.free_flow_kph)}<br>Flow <b>${Math.round(p.flow_vph).toLocaleString()}</b> veh/h`;
+  }
+  const arrow = p.change > 0.02 ? "▲" : p.change < -0.02 ? "▼" : "→";
+  return `${head}<div class="popup-big" style="color:${colorFor(p.predicted_congestion)}">${pct(p.predicted_congestion)} <span class="small muted">in ${state.horizon} min</span></div>
+    Now ${pct(p.current_congestion)} ${arrow} ${p.level}`;
 }
 
 async function loadLayer(fit = false) {
   const ts = state.timestamps[state.idx];
-  const url = state.mode === "observed"
-    ? `/api/congestion?at=${encodeURIComponent(ts)}`
-    : `/api/predict?at=${encodeURIComponent(ts)}`;
-  const geo = await api(url);
+  const path = state.mode === "observed" ? "congestion" : "predict";
+  const geo = await cityApi(`/${path}?at=${encodeURIComponent(ts)}`);
   const layer = L.geoJSON(geo, {
     style: (f) => ({
       color: colorFor(valueOf(f.properties)),
-      weight: 2 + f.properties.lanes * 1.3,
-      opacity: 0.9,
+      weight: state.thin ? 1.4 + f.properties.lanes * 0.7 : 2.5 + f.properties.lanes * 1.4,
+      opacity: 0.95,
       lineCap: "round",
+      lineJoin: "round",
     }),
     onEachFeature: (f, l) => {
-      l.bindPopup(() => popupHtml(f.properties));
+      l.bindPopup(() => popupHtml(f.properties), { maxWidth: 260 });
       l.on("click", () => selectEdge(f.properties.edge_id));
     },
   });
   if (state.layer) map.removeLayer(state.layer);
   state.layer = layer.addTo(map);
-  if (fit) map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+  if (fit) map.fitBounds(layer.getBounds(), { padding: [30, 30] });
 
   const values = geo.features.map((f) => valueOf(f.properties)).filter((v) => v != null);
-  const mean = values.reduce((a, b) => a + b, 0) / Math.max(values.length, 1);
-  $("stat-congestion").textContent = pct(mean);
-  $("stat-severe").textContent = values.filter((v) => v >= 0.75).length;
-  $("time-label").textContent = state.mode === "observed"
-    ? fmtTime(ts)
-    : `${fmtTime(ts)} → forecast for ${fmtTime(geo.target_timestamp)}`;
-  drawChart($("citywide"), state.citywide.map((p) => p.congestion), markerIndex());
-}
-
-function markerIndex() {
-  const ts = state.timestamps[state.idx];
-  return state.citywide.findIndex((p) => p.timestamp === ts);
+  $("stat-congestion").textContent = pct(values.reduce((a, b) => a + b, 0) / Math.max(values.length, 1));
+  $("stat-severe").textContent = values.filter((v) => v >= 0.75).length.toLocaleString();
+  const shown = state.mode === "observed" ? ts : geo.target_timestamp;
+  $("clock-time").textContent = fmtClock(shown);
+  $("clock-date").textContent = `${fmtDay(shown)} · ${state.summary.locale.timezone}` +
+    (state.mode === "predicted" ? ` · forecast from ${fmtClock(ts)}` : "");
+  $("mode-badge").hidden = state.mode !== "predicted";
+  $("mode-badge").textContent = `Forecast · ${fmtClock(geo.target_timestamp)}`;
+  drawChart($("citywide"), state.citywide, state.citywide.findIndex((p) => p.timestamp === ts));
+  updateSliderFill();
 }
 
 // -------------------------------------------------------------- charts
-function drawChart(canvas, values, marker = -1) {
+function drawChart(canvas, points, marker = -1) {
+  const values = points.map((p) => p.congestion ?? 0);
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = w * dpr; canvas.height = h * dpr;
@@ -107,122 +138,320 @@ function drawChart(canvas, values, marker = -1) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
   if (!values.length) return;
-  const pad = 6;
-  const x = (i) => pad + (i / Math.max(values.length - 1, 1)) * (w - 2 * pad);
-  const y = (v) => h - pad - v * (h - 2 * pad);
+  const left = 28, right = 4, top = 6, bottom = 18;
+  const max = Math.max(0.5, Math.ceil(Math.max(...values) * 4) / 4);
+  const x = (i) => left + (i / Math.max(values.length - 1, 1)) * (w - left - right);
+  const y = (v) => top + (1 - v / max) * (h - top - bottom);
 
-  ctx.strokeStyle = "#262c36";
-  [0.25, 0.5, 0.75].forEach((g) => { ctx.beginPath(); ctx.moveTo(pad, y(g)); ctx.lineTo(w - pad, y(g)); ctx.stroke(); });
+  ctx.font = "10px Inter, system-ui, sans-serif";
+  ctx.fillStyle = "#5b6377";
+  ctx.strokeStyle = "#222838";
+  ctx.lineWidth = 1;
+  for (let g = 0; g <= max + 1e-9; g += max / 2) {
+    ctx.beginPath(); ctx.moveTo(left, y(g)); ctx.lineTo(w - right, y(g)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    ctx.fillText(`${Math.round(g * 100)}%`, left - 6, y(g));
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  points.forEach((p, i) => {
+    const t = d(p.timestamp);
+    if (t.getMinutes() === 0 && t.getHours() % 6 === 0) ctx.fillText(`${String(t.getHours()).padStart(2, "0")}:00`, x(i), h - 4);
+  });
 
-  const grad = ctx.createLinearGradient(0, y(1), 0, y(0));
-  grad.addColorStop(0, "#dc2626"); grad.addColorStop(0.5, "#facc15"); grad.addColorStop(1, "#22c55e");
-  ctx.strokeStyle = grad; ctx.lineWidth = 2;
-  ctx.beginPath();
-  values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v ?? 0)) : ctx.moveTo(x(i), y(v ?? 0))));
-  ctx.stroke();
+  const line = new Path2D();
+  values.forEach((v, i) => (i ? line.lineTo(x(i), y(v)) : line.moveTo(x(i), y(v))));
+  const area = new Path2D(line);
+  area.lineTo(x(values.length - 1), y(0)); area.lineTo(x(0), y(0)); area.closePath();
+  const fill = ctx.createLinearGradient(0, top, 0, h - bottom);
+  fill.addColorStop(0, "rgba(79,140,255,.35)"); fill.addColorStop(1, "rgba(79,140,255,0)");
+  ctx.fillStyle = fill; ctx.fill(area);
+  ctx.strokeStyle = "#4f8cff"; ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.stroke(line);
 
   if (marker >= 0) {
-    ctx.strokeStyle = "#60a5fa"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(x(marker), pad); ctx.lineTo(x(marker), h - pad); ctx.stroke();
+    ctx.strokeStyle = "rgba(233,236,242,.5)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(x(marker), top); ctx.lineTo(x(marker), h - bottom); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = colorFor(values[marker]);
+    ctx.beginPath(); ctx.arc(x(marker), y(values[marker]), 4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#151922"; ctx.lineWidth = 2; ctx.stroke();
   }
 }
 
 async function loadCitywide() {
-  const ts = state.timestamps[state.idx];
-  state.citywide = await api(`/api/citywide?end=${encodeURIComponent(ts)}&hours=24`);
+  state.citywide = await cityApi(`/citywide?end=${encodeURIComponent(state.timestamps[state.idx])}&hours=24`);
 }
 
 async function selectEdge(edgeId) {
   state.selected = edgeId;
   const ts = state.timestamps[state.idx];
-  const data = await api(`/api/edges/${encodeURIComponent(edgeId)}/timeseries?end=${encodeURIComponent(ts)}&hours=24`);
+  const data = await cityApi(`/edges/${encodeURIComponent(edgeId)}/timeseries?end=${encodeURIComponent(ts)}&hours=24`);
   $("edge-section").hidden = false;
   $("edge-name").textContent = data.name;
   const last = data.points[data.points.length - 1];
-  $("edge-meta").textContent =
-    `${data.road_class} · ${data.lanes} lane(s) · ${data.speed_limit_kph} km/h limit` +
-    (last ? ` · now ${pct(last.congestion)}` : "");
-  drawChart($("edge-chart"), data.points.map((p) => p.congestion), data.points.length - 1);
+  $("edge-meta").textContent = `${data.road_class} · ${data.lanes} lane${data.lanes > 1 ? "s" : ""} · limit ${speed(data.speed_limit_kph)}` +
+    (last ? ` · now ${pct(last.congestion)}, ${speed(last.mean_speed_kph)}` : "");
+  drawChart($("edge-chart"), data.points, data.points.length - 1);
 }
 
-// --------------------------------------------------------- bottlenecks
 async function loadBottlenecks() {
-  const items = await api("/api/bottlenecks?top=12");
+  const items = await cityApi("/bottlenecks?top=15");
   const max = Math.max(...items.map((b) => b.score), 1e-6);
   $("bottlenecks").innerHTML = "";
   for (const b of items) {
     const li = document.createElement("li");
     li.innerHTML = `
       <span class="rank">${b.rank}</span>
-      <span><div>${b.name}</div>
-        <div class="muted" style="font-size:12px">peak ${pct(b.peak_congestion)} · queue ${pct(b.queue_signature)}</div>
-        <div class="bar" style="width:${(b.score / max) * 100}%"></div></span>
-      <span class="score">${b.score.toFixed(2)}</span>`;
+      <div class="body">
+        <div class="row"><span class="name" title="${esc(b.name)}">${esc(b.name)}</span><span class="score">${b.score.toFixed(2)}</span></div>
+        <div class="sub">Rush hour ${pct(b.peak_congestion)} · queue pattern ${pct(b.queue_signature)} · ${esc(b.road_class)}</div>
+        <div class="meter"><div style="width:${(b.score / max) * 100}%; background:${colorFor(b.peak_congestion * 1.4)}"></div></div>
+      </div>`;
     li.addEventListener("click", () => {
-      map.flyTo([b.mid_lat, b.mid_lon], Math.max(map.getZoom(), 16));
+      map.flyTo([b.mid_lat, b.mid_lon], Math.max(map.getZoom(), 16), { duration: 0.8 });
       selectEdge(b.edge_id);
     });
     $("bottlenecks").appendChild(li);
   }
 }
 
+// ------------------------------------------------------------- cities
+async function refreshCities() {
+  const cities = await api("/api/cities");
+  const sel = $("city-select");
+  sel.innerHTML = "";
+  for (const c of cities.filter((c) => c.state === "ready")) {
+    const opt = document.createElement("option");
+    opt.value = c.slug;
+    opt.textContent = c.country && c.name !== c.country ? `${c.name}, ${c.country}` : c.name;
+    sel.appendChild(opt);
+  }
+  if (state.city) sel.value = state.city;
+  readyCities = cities.filter((c) => c.state === "ready");
+  renderWorld(cities);
+  return cities;
+}
+
+function renderWorld(cities) {
+  $("city-list").innerHTML = "";
+  state.worldLayer.clearLayers();
+  const ready = cities.filter((c) => c.state === "ready")
+    .sort((a, b) => (b.rush_hour_congestion ?? 0) - (a.rush_hour_congestion ?? 0));
+  for (const c of [...ready, ...cities.filter((c) => c.state !== "ready")]) {
+    const isReady = c.state === "ready";
+    const level = c.rush_hour_congestion ?? c.latest_mean_congestion;
+    const li = document.createElement("li");
+    li.innerHTML = `
+      <span class="swatch" style="background:${isReady ? colorFor(level * 2) : "#4b5263"}"></span>
+      <div class="body">
+        <div class="row"><span class="name">${esc(c.name)}</span><span class="score">${isReady ? pct(level) : esc(c.state)}</span></div>
+        <div class="sub">${esc(c.country || "")}${c.edges ? ` · ${c.edges.toLocaleString()} segments` : ""}${c.timezone ? ` · ${esc(c.timezone)}` : ""}</div>
+      </div>`;
+    if (isReady) li.addEventListener("click", () => openCity(c.slug));
+    $("city-list").appendChild(li);
+    if (isReady && c.center) {
+      L.circleMarker(c.center, {
+        radius: 8 + Math.sqrt(c.edges || 100) / 7,
+        color: "rgba(255,255,255,.85)", weight: 1.5, fillOpacity: 0.9, fillColor: colorFor(level * 2),
+      }).bindTooltip(`<b>${esc(c.name)}</b><br>${pct(level)} rush-hour congestion`, { direction: "top", offset: [0, -6] })
+        .on("click", () => openCity(c.slug))
+        .addTo(state.worldLayer);
+    }
+  }
+}
+
+function showWorld() {
+  stopPlaying();
+  if (state.layer) { map.removeLayer(state.layer); state.layer = null; }
+  $("city-view").hidden = true;
+  $("world-view").hidden = false;
+  $("mode-badge").hidden = true;
+  $("world-btn").classList.add("active");
+  state.worldLayer.addTo(map);
+  const pts = [];
+  state.worldLayer.eachLayer((l) => pts.push(l.getLatLng()));
+  if (pts.length > 1) map.flyToBounds(L.latLngBounds(pts), { padding: [80, 80], maxZoom: 5, duration: 1 });
+  history.replaceState(null, "", "#world");
+}
+
+async function openCity(slug) {
+  stopPlaying();
+  state.city = slug;
+  state.selected = null;
+  $("city-select").value = slug;
+  $("world-btn").classList.remove("active");
+  map.removeLayer(state.worldLayer);
+  $("world-view").hidden = true;
+  $("city-view").hidden = false;
+  $("edge-section").hidden = true;
+  const linked = new URLSearchParams(location.hash.slice(1));
+  const linkedTime = linked.get("city") === slug ? linked.get("t") : null;
+  const linkedMode = linked.get("city") === slug ? linked.get("mode") : null;
+
+  const [summary, timestamps] = await Promise.all([cityApi("/summary"), cityApi("/timestamps")]);
+  state.summary = summary;
+  state.timestamps = timestamps;
+  state.unit = summary.locale.speed_unit;
+  state.thin = summary.network.edges > 600;
+  const loc = summary.locale;
+  $("city-name").textContent = summary.city.name || summary.network.name;
+  $("city-meta").textContent = summary.city.display_name || "";
+  const weekend = loc.weekend_days.map((x) => DAY_NAMES[x]).join("–");
+  $("city-chips").innerHTML = [
+    `<b>${summary.network.edges.toLocaleString()}</b> segments`,
+    `<b>${Math.round(summary.network.lane_km).toLocaleString()}</b> lane-km`,
+    `Weekend <b>${weekend}</b>`,
+    `Drives on the <b>${loc.driving_side}</b>`,
+    `<b>${loc.speed_unit === "mph" ? "mph" : "km/h"}</b>`,
+  ].map((t) => `<span class="chip">${t}</span>`).join("");
+
+  if (summary.model) {
+    state.horizon = summary.model.horizon_minutes;
+    $("horizon-label").textContent = `+${state.horizon}m`;
+    $("stat-mae").textContent = `±${Math.round(summary.model.metrics.mae * 100 * 10) / 10}%`;
+    $("mode-predicted").disabled = false;
+  } else {
+    $("mode-predicted").disabled = true;
+    setMode("observed", false);
+  }
+  // Open at the latest local workday evening peak, so there is traffic to look at.
+  let start = timestamps.length - 1;
+  for (let i = timestamps.length - 1; i >= 0; i--) {
+    const t = d(timestamps[i]);
+    if (!loc.weekend_days.includes(pyDay(timestamps[i])) && t.getHours() === 17 && t.getMinutes() === 30) { start = i; break; }
+  }
+  if (linkedTime && timestamps.includes(linkedTime)) start = timestamps.indexOf(linkedTime);
+  $("slider").max = timestamps.length - 1;
+  state.idx = start;
+  setMode(linkedMode === "forecast" && summary.model ? "predicted" : "observed", false);
+  $("slider").value = start;
+  await loadCitywide();
+  await loadLayer(true);
+  await loadBottlenecks();
+  syncHash();
+}
+
+// ---------------------------------------------------------- add a city
+const dialog = $("add-dialog");
+$("add-btn").addEventListener("click", () => { $("add-error").hidden = true; dialog.showModal(); $("add-query").focus(); });
+$("add-cancel").addEventListener("click", () => dialog.close());
+document.querySelectorAll(".chip-btn").forEach((b) => b.addEventListener("click", () => { $("add-query").value = b.textContent; }));
+
+$("add-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = { query: $("add-query").value.trim(), radius_m: Number($("add-radius").value), road_level: $("add-level").value };
+  try {
+    const job = await api("/api/cities", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    dialog.close();
+    $("add-query").value = "";
+    pollJob(job.slug, body.query);
+  } catch (err) {
+    $("add-error").textContent = err.message;
+    $("add-error").hidden = false;
+  }
+});
+
+function toast(text, progress = null, error = false) {
+  $("toast").hidden = false;
+  $("toast").classList.toggle("error", error);
+  $("toast-text").textContent = text;
+  $("toast-bar").parentElement.hidden = progress == null;
+  if (progress != null) $("toast-bar").style.width = `${Math.round(progress * 100)}%`;
+}
+$("toast-close").addEventListener("click", () => { $("toast").hidden = true; });
+
+async function pollJob(slug, label = slug) {
+  let job;
+  try { job = await api(`/api/cities/${slug}/status`); } catch (err) { return toast(err.message, null, true); }
+  if (job.state === "ready") {
+    toast(`${label} is ready`, 1);
+    setTimeout(() => { $("toast").hidden = true; }, 2500);
+    await refreshCities();
+    openCity(slug);
+  } else if (job.state === "failed") {
+    toast(`Couldn't build ${label}: ${job.error}`, null, true);
+  } else {
+    toast(`${label}: ${job.message}`, job.progress);
+    setTimeout(() => pollJob(slug, label), 1500);
+  }
+}
+
 // ------------------------------------------------------------ controls
+function syncHash() {
+  if (!state.city || !$("world-view").hidden) return;
+  const params = new URLSearchParams({ city: state.city });
+  if (state.mode === "predicted") params.set("mode", "forecast");
+  if (state.timestamps.length) params.set("t", state.timestamps[state.idx]);
+  history.replaceState(null, "", `#${params}`);
+}
+
+function updateSliderFill() {
+  const s = $("slider");
+  s.style.setProperty("--pct", `${(s.value / Math.max(s.max, 1)) * 100}%`);
+}
+
 let debounce;
 function setIndex(i) {
   state.idx = i;
   $("slider").value = i;
+  updateSliderFill();
   clearTimeout(debounce);
   debounce = setTimeout(async () => {
     await loadCitywide();
     await loadLayer();
     if (state.selected) selectEdge(state.selected);
+    syncHash();
   }, 120);
 }
 
-function setMode(mode) {
+function setMode(mode, reload = true) {
   state.mode = mode;
   $("mode-observed").classList.toggle("active", mode === "observed");
   $("mode-predicted").classList.toggle("active", mode === "predicted");
-  loadLayer();
+  if (reload) loadLayer().then(syncHash);
+}
+
+function stopPlaying() {
+  if (state.playing) { clearInterval(state.playing); state.playing = null; }
+  $("play").classList.remove("playing");
 }
 
 $("slider").addEventListener("input", (e) => setIndex(Number(e.target.value)));
 $("mode-observed").addEventListener("click", () => setMode("observed"));
 $("mode-predicted").addEventListener("click", () => setMode("predicted"));
+$("city-select").addEventListener("change", (e) => openCity(e.target.value));
+$("world-btn").addEventListener("click", showWorld);
+$("edge-close").addEventListener("click", () => { $("edge-section").hidden = true; state.selected = null; });
 $("play").addEventListener("click", () => {
-  if (state.playing) {
-    clearInterval(state.playing); state.playing = null; $("play").textContent = "▶"; return;
-  }
-  $("play").textContent = "❚❚";
-  state.playing = setInterval(() => setIndex((state.idx + 1) % state.timestamps.length), 600);
+  if (state.playing) return stopPlaying();
+  $("play").classList.add("playing");
+  state.playing = setInterval(() => setIndex((state.idx + 1) % state.timestamps.length), 700);
 });
-window.addEventListener("resize", () => loadLayer());
+document.addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select, textarea") || dialog.open || !state.timestamps.length) return;
+  if (e.key === "ArrowRight") setIndex(Math.min(state.idx + 1, state.timestamps.length - 1));
+  if (e.key === "ArrowLeft") setIndex(Math.max(state.idx - 1, 0));
+  if (e.key === " ") { e.preventDefault(); $("play").click(); }
+});
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.city && !$("city-view").hidden && loadLayer(), 200);
+});
 
 // ---------------------------------------------------------------- init
+let readyCities = [];
+function route() {
+  const wanted = new URLSearchParams(location.hash.slice(1)).get("city");
+  if (location.hash === "#world" || !readyCities.length) return showWorld();
+  const slug = readyCities.some((c) => c.slug === wanted) ? wanted : readyCities[0].slug;
+  if (slug !== state.city || !$("world-view").hidden) return openCity(slug);
+  return null;
+}
+window.addEventListener("hashchange", () => { route()?.catch?.((err) => toast(err.message, null, true)); });
+
 (async function init() {
-  const [summary, timestamps] = await Promise.all([api("/api/summary"), api("/api/timestamps")]);
-  state.timestamps = timestamps;
-  $("network-name").textContent =
-    `${summary.network.name} · ${summary.network.edges} segments · ${summary.network.lane_km} lane-km`;
-  if (summary.model) {
-    state.horizon = summary.model.horizon_minutes;
-    $("horizon-label").textContent = `+${state.horizon} min`;
-    $("stat-mae").textContent = summary.model.metrics.mae.toFixed(3);
-  } else {
-    $("mode-predicted").disabled = true;
-  }
-  // Start at the last weekday evening peak so the map has something to show.
-  let start = timestamps.length - 1;
-  for (let i = timestamps.length - 1; i >= 0; i--) {
-    const d = new Date(timestamps[i]);
-    if (d.getDay() >= 1 && d.getDay() <= 5 && d.getHours() === 17 && d.getMinutes() === 30) { start = i; break; }
-  }
-  $("slider").max = timestamps.length - 1;
-  state.idx = start;
-  $("slider").value = start;
-  await loadCitywide();
-  await loadLayer(true);
-  await loadBottlenecks();
-})().catch((err) => {
-  $("network-name").textContent = `Failed to load: ${err.message}`;
-});
+  const cities = await refreshCities();
+  readyCities = cities.filter((c) => c.state === "ready");
+  for (const c of cities.filter((c) => !["ready", "failed"].includes(c.state))) pollJob(c.slug, c.name);
+  await route();
+})().catch((err) => toast(`Failed to load: ${err.message}`, null, true));

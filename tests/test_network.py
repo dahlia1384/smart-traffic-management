@@ -36,3 +36,11 @@ def test_geojson_and_roundtrip(network, tmp_path):
     network.save(path)
     loaded = RoadNetwork.load(path)
     assert loaded.edge_ids == network.edge_ids
+
+
+def test_unnamed_roads_get_a_readable_label():
+    from smart_traffic.network.graph import display_name
+
+    assert display_name({"name": "Secondary", "road_class": "secondary"}) == "Unnamed secondary road"
+    assert display_name({"name": "", "road_class": "primary"}) == "Unnamed primary road"
+    assert display_name({"name": "King Fahd Road", "road_class": "trunk"}) == "King Fahd Road"

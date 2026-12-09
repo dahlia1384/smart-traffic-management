@@ -23,6 +23,6 @@ def matrix(observations):
 
 @pytest.fixture(scope="session")
 def service(network, observations):
-    s = TrafficService(network, observations)
+    s = TrafficService(network, observations, meta={"name": "Test grid"})
     s.retrain(horizon_steps=3)
     return s

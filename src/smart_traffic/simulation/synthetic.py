@@ -14,11 +14,15 @@ import pandas as pd
 
 from ..metrics import congestion_index
 from ..network.graph import RoadNetwork
+from ..regional import SAT, SUN, default_start, is_weekend
 
 # BPR volume-delay parameters, calibrated for signalised urban roads.
 BPR_ALPHA = 1.0
 BPR_BETA = 4.0
 JAM_DENSITY_VEH_PER_KM_LANE = 150.0
+
+# Extra demand relative to capacity by road class (arterials attract through traffic).
+CLASS_DEMAND_BIAS = {"motorway": 0.1, "trunk": 0.1, "primary": 0.12, "secondary": 0.02, "residential": -0.08}
 
 OBSERVATION_COLUMNS = [
     "timestamp",
@@ -32,10 +36,10 @@ OBSERVATION_COLUMNS = [
 ]
 
 
-def demand_profile(timestamps: pd.DatetimeIndex) -> np.ndarray:
-    """Relative network demand (roughly 0.1 - 1.1) for each timestamp."""
+def demand_profile(timestamps: pd.DatetimeIndex, weekend_days: tuple[int, ...] = (SAT, SUN)) -> np.ndarray:
+    """Relative network demand (roughly 0.1 - 1.1) for each timestamp, in local time."""
     h = np.asarray(timestamps.hour + timestamps.minute / 60.0, dtype=float)
-    weekday = np.asarray(timestamps.day_of_week < 5)
+    weekday = ~is_weekend(timestamps.day_of_week, weekend_days)
     wk = (
         0.12
         + 0.28 * np.exp(-(((h - 13.0) / 4.0) ** 2))
@@ -50,10 +54,15 @@ def generate_observations(
     network: RoadNetwork,
     days: int = 7,
     interval_minutes: int = 5,
-    start: str | pd.Timestamp = "2026-01-03",
+    start: str | pd.Timestamp | None = None,
     incidents_per_day: float = 3.0,
+    weekend_days: tuple[int, ...] = (SAT, SUN),
     seed: int = 0,
 ) -> pd.DataFrame:
+    """Simulate ``days`` of measurements. ``start`` defaults to a date that makes
+    the series end on the last workday of a week (given ``weekend_days``)."""
+    if start is None:
+        start = default_start(days, weekend_days)
     rng = np.random.default_rng(seed)
     table = network.edge_table()
     edges = table.index.to_numpy()
@@ -65,7 +74,7 @@ def generate_observations(
     n_t = len(timestamps)
 
     # --- per-edge demand factor: busy roads are central arterials ---------
-    class_bias = table["road_class"].map({"primary": 0.12, "secondary": 0.02, "residential": -0.08}).fillna(0.0)
+    class_bias = table["road_class"].map(CLASS_DEMAND_BIAS).fillna(0.0)
     factor = (
         0.55
         + 0.75 * np.sqrt(table["centrality"].to_numpy())
@@ -74,7 +83,7 @@ def generate_observations(
     ).clip(0.15, 1.5)
 
     # --- volume / capacity ratio over time ----------------------------------
-    profile = demand_profile(timestamps)
+    profile = demand_profile(timestamps, weekend_days)
     eps = np.zeros((n_t, n_edges))
     shocks = rng.normal(0, 0.05, (n_t, n_edges))
     for t in range(1, n_t):  # AR(1) noise gives realistic persistence
@@ -117,7 +126,7 @@ def generate_observations(
     return pd.DataFrame(
         {
             "timestamp": np.repeat(timestamps.to_numpy(), n_edges),
-            "edge_id": np.tile(edges, n_t),
+            "edge_id": pd.Categorical.from_codes(np.tile(np.arange(n_edges), n_t), categories=edges),
             "mean_speed_kph": speed.ravel().round(2),
             "free_flow_kph": np.broadcast_to(free_flow, speed.shape).ravel().round(2),
             "congestion": congestion.ravel().round(4),

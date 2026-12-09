@@ -1,0 +1,10 @@
+{
+  "cities": 30,
+  "segments": 64750,
+  "mean_mae": 0.0183,
+  "mean_persistence_mae": 0.0271,
+  "mean_improvement_pct": 32.1,
+  "mean_peak_mae": 0.0375,
+  "mean_peak_persistence_mae": 0.0625,
+  "mean_r2": 0.935
+}

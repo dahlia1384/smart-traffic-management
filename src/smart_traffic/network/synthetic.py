@@ -7,7 +7,7 @@ import math
 import networkx as nx
 import numpy as np
 
-from .graph import RoadNetwork, haversine_m, road_class_info
+from .graph import RoadNetwork, haversine_m, offset_two_way_edges, road_class_info
 
 AVENUE_NAMES = [
     "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th",
@@ -26,15 +26,6 @@ def _class_for(index: int, arterial_every: int) -> str:
     return "secondary" if index % 2 == 0 else "residential"
 
 
-def _offset_right(a: dict, b: dict, offset_m: float, m_per_deg_lon: float, m_per_deg_lat: float) -> list:
-    """Shift a segment ``offset_m`` to the right of travel so both directions show on a map."""
-    dx = (b["lon"] - a["lon"]) * m_per_deg_lon
-    dy = (b["lat"] - a["lat"]) * m_per_deg_lat
-    norm = math.hypot(dx, dy) or 1.0
-    ox, oy = dy / norm * offset_m / m_per_deg_lon, -dx / norm * offset_m / m_per_deg_lat
-    return [[a["lon"] + ox, a["lat"] + oy], [b["lon"] + ox, b["lat"] + oy]]
-
-
 def build_grid_network(
     rows: int = 8,
     cols: int = 8,
@@ -43,6 +34,7 @@ def build_grid_network(
     arterial_every: int = 3,
     jitter_m: float = 25.0,
     lane_offset_m: float = 7.0,
+    driving_side: str = "right",
     seed: int = 0,
 ) -> RoadNetwork:
     """Build a two-way street grid centred on ``center`` (lat, lon).
@@ -76,7 +68,7 @@ def build_grid_network(
                 length_m=length,
                 speed_limit_kph=float(info["speed"]),
                 lanes=int(info["lanes"]),
-                geometry=_offset_right(lu, lv, lane_offset_m, m_per_deg_lon, m_per_deg_lat),
+                geometry=[[lu["lon"], lu["lat"]], [lv["lon"], lv["lat"]]],
             )
 
     for r in range(rows):  # avenues run east-west
@@ -90,4 +82,5 @@ def build_grid_network(
         for r in range(rows - 1):
             add_two_way(f"n{r}_{c}", f"n{r + 1}_{c}", cls, name)
 
+    offset_two_way_edges(g, driving_side, lane_offset_m)
     return RoadNetwork(g, name=f"Synthetic grid {rows}x{cols}")

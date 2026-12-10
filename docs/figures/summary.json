@@ -1,10 +1,10 @@
 {
-  "cities": 43,
-  "segments": 80330,
-  "mean_mae": 0.0184,
-  "mean_persistence_mae": 0.0272,
-  "mean_improvement_pct": 32.3,
-  "mean_peak_mae": 0.0375,
-  "mean_peak_persistence_mae": 0.0629,
-  "mean_r2": 0.937
+  "cities": 89,
+  "segments": 734441,
+  "mean_mae": 0.0146,
+  "mean_persistence_mae": 0.0199,
+  "mean_improvement_pct": 26.2,
+  "mean_peak_mae": 0.0265,
+  "mean_peak_persistence_mae": 0.0396,
+  "mean_r2": 0.908
 }

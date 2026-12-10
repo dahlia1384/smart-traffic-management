@@ -26,6 +26,7 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from smart_traffic.network.context import load_context  # noqa: E402
 from smart_traffic.prediction.features import FEATURE_COLUMNS, build_features  # noqa: E402
 from smart_traffic.regional import DAY_NAMES  # noqa: E402
+from smart_traffic.registry import region_from_display_name  # noqa: E402
 from smart_traffic.service import TrafficService  # noqa: E402
 
 # Congestion ramp: the same stops as the dashboard (traffic-map convention).
@@ -298,6 +299,7 @@ def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.Dat
             {
                 "city": label(s),
                 "country": s.meta.get("country") or "",
+                "region": s.meta.get("region") or region_from_display_name(s.meta),
                 "segments": len(s.network),
                 "mae": m["mae"],
                 "persistence_mae": m["persistence_mae"],
@@ -308,6 +310,15 @@ def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.Dat
             }
         )
     df = pd.DataFrame(rows).sort_values("improvement")
+    # Same name in two places (London, England and London, Ontario): add the region.
+    dup = df["city"].duplicated(keep=False)
+    df.loc[dup, "city"] = (
+        df.loc[dup, "city"]
+        + " ("
+        + df.loc[dup, "region"].where(df.loc[dup, "region"] != "", df.loc[dup, "country"])
+        + ")"
+    )
+    df = df.drop(columns="region")
     fig, ax = plt.subplots(figsize=(10, 0.36 * len(df) + 1.4))
     y = np.arange(len(df))
     ax.hlines(y, df["mae"], df["persistence_mae"], color="#cfcfcf", lw=3, zorder=1)

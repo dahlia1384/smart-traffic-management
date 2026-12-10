@@ -97,6 +97,8 @@ On first start the server builds a small **synthetic demo city**, which needs no
 
 To rebuild every city shown in this README, run `make cities` (several hours; builds run one at a time to respect OpenStreetMap's fair-use limits). Docker: `docker compose up --build`.
 
+**Vercel:** the repo deploys as-is (`vercel_app.py` is the entrypoint, set in `pyproject.toml`). Serverless instances are short-lived with a read-only disk, so a deployment serves the synthetic demo city, built on each instance's first request, and adding cities is turned off there. Run locally or with Docker to build real cities.
+
 ## How it works
 
 ```mermaid

@@ -1,0 +1,10 @@
+# Only the app and its web files are needed on Vercel.
+data/
+docs/
+tests/
+scripts/
+.github/
+.venv/
+Dockerfile
+docker-compose.yml
+Makefile

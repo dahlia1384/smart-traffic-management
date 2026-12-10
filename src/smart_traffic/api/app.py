@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .. import __version__
-from ..config import get_settings
+from ..config import get_settings, on_serverless
 from ..regional import parse_days
 from ..registry import CityRegistry, CityRequest
 from ..service import TrafficService, records
@@ -38,6 +39,7 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
         if app.state.registry is None:
             app.state.registry = CityRegistry(get_settings().data_dir)
         app.state.registry.ensure_demo()
+        app.state.demo_ready = True
         yield
 
     app = FastAPI(
@@ -52,8 +54,19 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
         CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"]
     )
 
+    init_lock = threading.Lock()
+
     def reg(request: Request) -> CityRegistry:
-        return request.app.state.registry
+        # Normally set up by the lifespan; serverless runtimes may skip it, so start lazily too.
+        state = request.app.state
+        if state.registry is None or not getattr(state, "demo_ready", False):
+            with init_lock:
+                if state.registry is None:
+                    state.registry = CityRegistry(get_settings().data_dir)
+                if not getattr(state, "demo_ready", False):
+                    state.registry.ensure_demo()
+                    state.demo_ready = True
+        return state.registry
 
     def city(request: Request, slug: str = PathParam(..., pattern=r"^[a-z0-9-]+$")) -> TrafficService:
         try:
@@ -78,6 +91,12 @@ def create_app(registry: CityRegistry | None = None) -> FastAPI:
     @app.post("/api/cities", tags=["cities"], status_code=202)
     def create_city(request: Request, body: CityCreate) -> dict[str, Any]:
         """Start building a city from OpenStreetMap. Poll ``/api/cities/{slug}/status``."""
+        if on_serverless():
+            raise HTTPException(
+                status_code=501,
+                detail="Building cities needs a long-running server (minutes of work and several GB of memory). "
+                "This deployment shows the demo city; run the app locally or with Docker to add cities.",
+            )
         try:
             weekend = parse_days(body.weekend) if body.weekend else None
         except ValueError as exc:

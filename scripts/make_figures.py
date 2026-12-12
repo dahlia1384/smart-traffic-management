@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -25,9 +26,10 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from smart_traffic.network.context import load_context  # noqa: E402
 from smart_traffic.prediction.features import FEATURE_COLUMNS, build_features  # noqa: E402
+from smart_traffic.prediction.model import CongestionPredictor  # noqa: E402
 from smart_traffic.regional import DAY_NAMES  # noqa: E402
 from smart_traffic.registry import region_from_display_name  # noqa: E402
-from smart_traffic.service import TrafficService  # noqa: E402
+from smart_traffic.service import MODEL_FILE, TrafficService  # noqa: E402
 
 # Congestion ramp: the same stops as the dashboard (traffic-map convention).
 CONGESTION = LinearSegmentedColormap.from_list(
@@ -75,18 +77,51 @@ plt.rcParams.update(
 )
 
 
-def load_cities(data_dir: Path) -> dict[str, TrafficService]:
-    cities = {}
+def load_city(data_dir: Path, slug: str) -> TrafficService:
+    d = data_dir / "cities" / slug
+    s = TrafficService.load(d)
+    s.context = load_context(d)
+    return s
+
+
+class LazyCities:
+    """Loads a city when it is used and keeps nothing: there are too many to hold at once."""
+
+    def __init__(self, data_dir: Path):
+        self.data_dir = data_dir
+
+    def __contains__(self, slug: str) -> bool:
+        return (self.data_dir / "cities" / slug / "meta.json").exists()
+
+    def __getitem__(self, slug: str) -> TrafficService:
+        return load_city(self.data_dir, slug)
+
+
+@dataclass
+class CityStats:
+    """What the all-city figures need, without holding every city's traffic in memory."""
+
+    meta: dict
+    predictor: CongestionPredictor | None
+    edges: int
+
+
+def load_stats(data_dir: Path) -> dict[str, CityStats]:
+    out = {}
     for d in sorted((data_dir / "cities").iterdir()):
-        if (d / "meta.json").exists():
-            cities[d.name] = TrafficService.load(d)
-            cities[d.name].context = load_context(d)
-    return cities
+        if not (d / "meta.json").exists() or d.name == "demo":
+            continue
+        meta = json.loads((d / "meta.json").read_text())
+        model = d / MODEL_FILE
+        out[d.name] = CityStats(
+            meta, CongestionPredictor.load(model) if model.exists() else None, int(meta.get("edges") or 0)
+        )
+    return out
 
 
-def label(s: TrafficService) -> str:
+def label(s: TrafficService | CityStats) -> str:
     """Short city label: the first part of the place name that was searched for."""
-    return s.meta.get("name") or s.network.name
+    return s.meta.get("name") or s.meta.get("slug", "")
 
 
 def evening_peak(s: TrafficService) -> pd.Timestamp:
@@ -151,7 +186,7 @@ def draw_network(ax, s: TrafficService, values: pd.Series, lw_scale: float = 1.0
 
 
 # --------------------------------------------------------------------- figures
-def fig_city_grid(cities: dict[str, TrafficService], out: Path, slugs: list[str]) -> None:
+def fig_city_grid(cities: LazyCities, out: Path, slugs: list[str]) -> None:
     slugs = [s for s in slugs if s in cities]
     cols = 4
     rows = int(np.ceil(len(slugs) / cols))
@@ -192,7 +227,7 @@ def fig_city_grid(cities: dict[str, TrafficService], out: Path, slugs: list[str]
     plt.close(fig)
 
 
-def fig_weekly_profiles(cities: dict[str, TrafficService], out: Path, slugs: list[str]) -> None:
+def fig_weekly_profiles(cities: LazyCities, out: Path, slugs: list[str]) -> None:
     slugs = [s for s in slugs if s in cities]
     fig, axes = plt.subplots(len(slugs), 1, figsize=(11, 1.9 * len(slugs) + 0.6), sharex=True, sharey=True)
     for ax, slug in zip(np.atleast_1d(axes), slugs, strict=True):
@@ -289,7 +324,7 @@ def fig_forecast_example(s: TrafficService, out: Path) -> None:
     plt.close(fig)
 
 
-def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.DataFrame:
+def fig_accuracy_by_city(cities: dict[str, CityStats], out: Path) -> pd.DataFrame:
     rows = []
     for s in cities.values():
         if s.predictor is None:
@@ -300,7 +335,7 @@ def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.Dat
                 "city": label(s),
                 "country": s.meta.get("country") or "",
                 "region": s.meta.get("region") or region_from_display_name(s.meta),
-                "segments": len(s.network),
+                "segments": s.edges,
                 "mae": m["mae"],
                 "persistence_mae": m["persistence_mae"],
                 "r2": m["r2"],
@@ -338,7 +373,7 @@ def fig_accuracy_by_city(cities: dict[str, TrafficService], out: Path) -> pd.Dat
     return df.sort_values("city")
 
 
-def fig_error_by_hour(cities: dict[str, TrafficService], out: Path) -> None:
+def fig_error_by_hour(cities: dict[str, CityStats], out: Path) -> None:
     frames = [pd.DataFrame(s.predictor.metrics.get("workday_mae_by_hour", [])) for s in cities.values() if s.predictor]
     df = pd.concat([f for f in frames if not f.empty]).groupby("hour").mean()
     fig, ax = plt.subplots(figsize=(10, 3.8))
@@ -453,9 +488,9 @@ def main() -> None:
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    cities = load_cities(args.data_dir)
-    real = {k: v for k, v in cities.items() if k != "demo"}
-    print(f"Loaded {len(cities)} cities")
+    cities = LazyCities(args.data_dir)
+    real = load_stats(args.data_dir)
+    print(f"Found {len(real)} cities")
     fig_city_grid(cities, args.out, args.grid.split(","))
     fig_weekly_profiles(cities, args.out, args.weekly.split(","))
     fig_forecast_example(cities[args.forecast_city], args.out)
